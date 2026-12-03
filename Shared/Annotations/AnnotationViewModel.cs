@@ -21,6 +21,7 @@ public sealed class AnnotationViewModel(
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action<AnnotationWriteKind>? WriteSucceeded;
     public string ImageName { get; private set; } = "";
+    public string BatchSummary => context.BatchSummary;
     public IReadOnlyList<RemoteAnnotation> History { get; private set; } = [];
     public string? HistoryReadError => context.HistoryReadError;
     public string? TargetError => context.Target?.Error;

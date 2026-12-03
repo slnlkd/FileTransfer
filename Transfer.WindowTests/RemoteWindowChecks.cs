@@ -609,8 +609,6 @@ internal static partial class RemoteWindowChecks
         await File.WriteAllBytesAsync(Path.Combine(updateRoot, "client.zip"), updateBytes);
         string updateHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(updateBytes));
         string updateNotes = "第一行更新说明\r\n" + new string('长', 200) + "\n最后一行";
-        await File.WriteAllTextAsync(Path.Combine(updateRoot, "manifest.json"),
-            JsonSerializer.Serialize(new { version = "9.9.9", file = "client.zip", sha256 = updateHash, notes = updateNotes }));
         await using (var updateService = new RemoteFileService(root) { UpdateDirectory = updateRoot })
         {
             var updateProbe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
@@ -619,6 +617,12 @@ internal static partial class RemoteWindowChecks
             var updateClient = new ClientWindow(Path.Combine(temp, "remote-client-update.json")); Prepare(updateClient); updateClient.Show();
             ((ComboBox)updateClient.FindName("EndpointBox")).Text = $"127.0.0.1:{updatePort}";
             Click(updateClient, "ConnectButton");
+            await WaitAsync(() => Equals(((Button)updateClient.FindName("ConnectButton")).Content, "重新连接"));
+            if (((Button)updateClient.FindName("UpdateBadge")).Visibility != Visibility.Collapsed)
+                throw new Exception("尚未发布更新时不应显示更新提示");
+            // 连接保持不动，服务端后来才发布清单；客户端应通过定时探测自动出现更新提示。
+            await File.WriteAllTextAsync(Path.Combine(updateRoot, "manifest.json"),
+                JsonSerializer.Serialize(new { version = "9.9.9", file = "client.zip", sha256 = updateHash, notes = updateNotes }));
             await WaitAsync(() => ((Button)updateClient.FindName("UpdateBadge")).Visibility == Visibility.Visible);
             var shownBadge = (Button)updateClient.FindName("UpdateBadge");
             if (shownBadge.ToolTip is not ToolTip { Content: TextBlock updateText } tip
@@ -821,7 +825,8 @@ internal static partial class RemoteWindowChecks
         if (!viewer.ShowInTaskbar || MonitorFromRect(ref bounds, 0) != IntPtr.Zero)
             throw new Exception($"查看器最小化后应从任务栏恢复，桌面不能留有横条（窗口坐标 {bounds.Left}, {bounds.Top}）");
 
-        System.Windows.SystemCommands.RestoreWindow(viewer);
+        viewer.Activate();
+        ShowWindow(handle, 9); // SW_RESTORE：模拟任务栏恢复
         await WaitAsync(() => viewer.WindowState == WindowState.Normal);
         if (!viewer.IsVisible || viewer.Owner != owner || viewer.CurrentPath != path)
             throw new Exception("从最小化恢复后应保留所属窗口和当前图片");
@@ -832,6 +837,9 @@ internal static partial class RemoteWindowChecks
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr window, out WindowBounds bounds);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr MonitorFromRect(ref WindowBounds bounds, uint flags);

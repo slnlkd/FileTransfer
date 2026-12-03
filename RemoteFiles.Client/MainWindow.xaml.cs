@@ -24,8 +24,9 @@ public partial class MainWindow : Window
     private RemoteUpdateInfo? pendingUpdate;
     private LogViewer? logViewer;
     private AnnotationDatabaseWindow? annotationDatabaseWindow;
-    // 连接期间每 30 分钟静默复查一次，发现新版本只显示蓝色提示，不打断使用。
-    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(30) };
+    // 连接期间每 10 秒静默探测一次服务端更新清单，发布后无需重连即可出现蓝色提示。
+    private static readonly TimeSpan UpdatePollInterval = TimeSpan.FromSeconds(10);
+    private readonly DispatcherTimer updateTimer = new() { Interval = UpdatePollInterval };
     public MainWindow() : this(AppLogging.GetSettingsPath("remote-client.json")) { }
     public MainWindow(string settingsPath)
     {
@@ -49,6 +50,7 @@ public partial class MainWindow : Window
         updateTimer.Start();
         Closing += (_, _) =>
         {
+            updateTimer.Stop();
             updateCheck?.Cancel();
             Log.Information("远程文件客户端窗口关闭");
         };

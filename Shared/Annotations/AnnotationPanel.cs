@@ -17,11 +17,17 @@ public sealed class AnnotationPanel : UserControl, IDisposable
     private bool disposed, loadingDictionary;
     private readonly List<Button> dictionaryEditors = [];
     private WrapPanel? remarkTags;
+    private ScrollViewer? remarkScroll;
     private Button? categoryPicker, planPicker, submitButton, revokeButton, annotationHistoryButton;
     private TextBlock? categoryLabel, planLabel, annotationStatus, annotationImageName, annotationSummary, annotationError, annotationHint;
+    private TextBlock? annotationContext, annotationPosition;
+    private TextBox? remarkFilter;
+    private Grid? remarkFilterHost;
+    private TextBlock? remarkFilterHint;
+    private RemoteDictionaryItem[] remarkItems = [];
     private readonly TextBlock annotationImageDate = new()
     {
-        FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right,
+        FontSize = 11, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right,
         Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed
     };
     private RotateTransform? annotationHistoryChevron;
@@ -55,11 +61,16 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         Source = model, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged
     };
     private Style? ThemeStyle(string key) => TryFindResource(key) as Style;
-    public void SelectImage(RemoteEntry image)
+    public void SelectImage(RemoteEntry image, int position, int total)
     {
         if (pickerPopup is not null) pickerPopup.IsOpen = false;
         annotationImageDate.Text = FormattableString.Invariant($"{image.CreatedLocal:yyyy-MM-dd HH:mm:ss}");
         annotationImageDate.Visibility = Visibility.Visible;
+        if (annotationPosition is not null)
+        {
+            annotationPosition.Text = total > 0 ? $"第 {position} / {total} 张" : "";
+            annotationPosition.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
         model.SelectImage(image.Name);
     }
     public async Task LoadAsync()
@@ -83,8 +94,12 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         if (disposed) return;
         switch (e.PropertyName)
         {
-            case nameof(AnnotationViewModel.Category): categoryLabel!.Text = model.Category.Length == 0 ? "请选择异常归类" : model.Category; break;
-            case nameof(AnnotationViewModel.Plan): planLabel!.Text = model.Plan.Length == 0 ? "请选择异常处理方案" : model.Plan; break;
+            case nameof(AnnotationViewModel.Category):
+                UpdatePickerLabel(categoryLabel!, model.Category, "请选择异常归类");
+                break;
+            case nameof(AnnotationViewModel.Plan):
+                UpdatePickerLabel(planLabel!, model.Plan, "请选择异常处理方案");
+                break;
             case nameof(AnnotationViewModel.History):
             case nameof(AnnotationViewModel.IsWriting):
                 UpdateCurrentAnnotationStatus();
@@ -153,7 +168,31 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         var stack = new StackPanel { Margin = new Thickness(12, 0, 12, 12) };
         var title = new TextBlock { Text = "异常标注", FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         title.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
-        var header = new Border { Height = 42, Padding = new Thickness(12, 0, 12, 0), Child = title };
+        annotationPosition = new TextBlock
+        {
+            Text = "", FontSize = 11, FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+        };
+        annotationPosition.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        System.Windows.Automation.AutomationProperties.SetName(annotationPosition, "图片位置");
+        var titleRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(annotationPosition, Dock.Right);
+        titleRow.Children.Add(annotationPosition);
+        titleRow.Children.Add(title);
+
+        annotationContext = new TextBlock
+        {
+            Text = model.BatchSummary, FontSize = 11, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 280, ToolTip = model.BatchSummary,
+            Visibility = model.BatchSummary.Length > 0 ? Visibility.Visible : Visibility.Collapsed
+        };
+        annotationContext.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        System.Windows.Automation.AutomationProperties.SetName(annotationContext, "批次信息");
+        var headerContent = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        headerContent.Children.Add(titleRow);
+        headerContent.Children.Add(annotationContext);
+        var header = new Border { Height = 42, Padding = new Thickness(12, 0, 12, 0), Child = headerContent };
         DockPanel.SetDock(header, Dock.Top);
 
         stack.Children.Add(BuildAnnotationStatusCard(line));
@@ -166,7 +205,48 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         (planPicker, planLabel) = CreatePicker("请选择异常处理方案");
         stack.Children.Add(CreatePickerRow(planPicker, planLabel, AnnotationDictionaryKind.Plan, "异常处理方案"));
 
-        stack.Children.Add(FieldLabel("备注（可选）", 12));
+        var remarkHeader = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var remarkLabel = FieldLabel("备注（可选）", 0);
+        remarkLabel.VerticalAlignment = VerticalAlignment.Center;
+        remarkFilter = new TextBox
+        {
+            Height = 26, MinHeight = 0, FontSize = 11, Padding = new Thickness(22, 0, 6, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Style = ThemeStyle("ToolbarTextInput"), ToolTip = "筛选备注标签"
+        };
+        System.Windows.Automation.AutomationProperties.SetName(remarkFilter, "过滤备注标签");
+        var searchIcon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M10.5,6.5 A4,4 0 1 1 2.5,6.5 A4,4 0 1 1 10.5,6.5 M9.2,9.2 L12.5,12.5"),
+            StrokeThickness = 1.2, Width = 12, Height = 12, Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(7, 0, 0, 0), IsHitTestVisible = false
+        };
+        searchIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "MutedBrush");
+        remarkFilterHint = new TextBlock
+        {
+            Text = "筛选标签", FontSize = 11, Margin = new Thickness(22, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+        };
+        remarkFilterHint.SetResourceReference(TextBlock.ForegroundProperty, "SubtleBrush");
+        remarkFilterHost = new Grid
+        {
+            Width = 140, Height = 26, Margin = new Thickness(8, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+        };
+        remarkFilterHost.Children.Add(remarkFilter);
+        remarkFilterHost.Children.Add(searchIcon);
+        remarkFilterHost.Children.Add(remarkFilterHint);
+        remarkFilter.TextChanged += (_, _) => { UpdateRemarkFilterHint(); RenderRemarkTags(); };
+        UpdateRemarkFilterHint();
+        remarkHeader.Children.Add(remarkLabel);
+        remarkHeader.Children.Add(remarkFilterHost);
+        stack.Children.Add(remarkHeader);
         var addRemark = new Button
         {
             Content = new System.Windows.Shapes.Path { Data = (Geometry)FindResource("IconAddGeometry"), Style = ThemeStyle("IconGlyph") },
@@ -179,11 +259,15 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         addRemark.Click += (_, _) => ShowDictionaryEditor(addRemark, null, AnnotationDictionaryKind.Remark, "备注标签");
         dictionaryEditors.Add(addRemark);
         remarkTags = new WrapPanel();
-        stack.Children.Add(new ScrollViewer
+        // 固定六行高度，标签较多时只在区域内滚动，避免把整页内容拉长。
+        remarkScroll = new ScrollViewer
         {
-            Content = remarkTags, MaxHeight = 100, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = remarkTags, Height = 192, Visibility = Visibility.Collapsed,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-        });
+        };
+        System.Windows.Automation.AutomationProperties.SetName(remarkScroll, "备注标签列表");
+        stack.Children.Add(remarkScroll);
         noteBox = new TextBox
         {
             Height = 72,
@@ -220,6 +304,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         {
             Content = "提交标注",
             MinWidth = 112,
+            FontWeight = FontWeights.SemiBold,
             Style = ThemeStyle("FormPrimaryButton")
         };
         submitButton.Click += async (_, _) => await SubmitAnnotationAsync();
@@ -334,7 +419,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         var card = new Border
         {
             Child = new StackPanel { Children = { header, annotationImageName, annotationImageDate, annotationSummary, annotationHistory } },
-            Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(10, 8, 10, 8),
             CornerRadius = new CornerRadius(6), BorderBrush = line, BorderThickness = new Thickness(1)
         };
         card.SetResourceReference(Border.BackgroundProperty, "HeaderBrush");
@@ -409,16 +494,25 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         return label;
     }
 
+    private static void UpdatePickerLabel(TextBlock label, string value, string placeholder)
+    {
+        bool empty = string.IsNullOrWhiteSpace(value);
+        label.Text = empty ? placeholder : value;
+        label.SetResourceReference(TextBlock.ForegroundProperty, empty ? "MutedBrush" : "InkBrush");
+    }
+
     // 用按钮 + 主题化菜单代替 ComboBox：暗色下原生 ComboBox 会露出浅色弹层。
     private (Button Button, TextBlock Label) CreatePicker(string placeholder)
     {
         var label = new TextBlock
         {
             Text = placeholder,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 0, 18, 0)
         };
+        UpdatePickerLabel(label, "", placeholder);
         var chevron = new System.Windows.Shapes.Path
         {
             Data = (Geometry)FindResource("IconChevronGeometry"),
@@ -440,7 +534,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             HorizontalAlignment = HorizontalAlignment.Stretch,
             ToolTip = placeholder
         };
-        button.Click += (_, _) => ShowPickerMenu(button, label, placeholder);
+        button.Click += (_, _) => ShowPickerMenu(button);
         return (button, label);
     }
 
@@ -524,9 +618,34 @@ public sealed class AnnotationPanel : UserControl, IDisposable
 
     private void RefreshRemarkTags()
     {
+        remarkItems = model.Dictionary?.Remarks ?? [];
+        bool hasRemarks = remarkItems.Length > 0;
+        if (remarkFilter is not null)
+        {
+            if (!hasRemarks) remarkFilter.Clear();
+            if (remarkFilterHost is not null)
+                remarkFilterHost.Visibility = hasRemarks ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (remarkScroll is not null)
+            remarkScroll.Visibility = hasRemarks ? Visibility.Visible : Visibility.Collapsed;
+        RenderRemarkTags();
+    }
+
+    private void UpdateRemarkFilterHint()
+    {
+        if (remarkFilterHint is not null)
+            remarkFilterHint.Visibility = string.IsNullOrEmpty(remarkFilter?.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RenderRemarkTags()
+    {
         if (remarkTags is null) return;
         remarkTags.Children.Clear();
-        foreach (var item in model.Dictionary?.Remarks ?? [])
+        string query = remarkFilter?.Text.Trim() ?? "";
+        var matches = remarkItems
+            .Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            .ToArray();
+        foreach (var item in matches)
         {
             var tag = new Button
             {
@@ -543,49 +662,172 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             };
             remarkTags.Children.Add(tag);
         }
+        if (matches.Length == 0 && remarkItems.Length > 0)
+        {
+            var empty = new TextBlock { Text = "没有匹配的标签", FontSize = 11, Margin = new Thickness(8, 6, 0, 0) };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            remarkTags.Children.Add(empty);
+        }
+        remarkScroll?.ScrollToTop();
     }
 
-    // 自绘下拉：弹出层里放一列按钮，避开 ContextMenu/MenuItem 原生模板的勾选列白条。
-    private void ShowPickerMenu(Button button, TextBlock label, string placeholder)
+    // 自绘下拉：弹出层里放搜索框和一列按钮，避开 ContextMenu/MenuItem 原生模板的勾选列白条。
+    private void ShowPickerMenu(Button button)
     {
         if (model.IsBusy || loadingDictionary) return;
-        var items = ReferenceEquals(button, categoryPicker) ? model.Dictionary?.Categories : model.Dictionary?.Plans;
+        var kind = ReferenceEquals(button, categoryPicker) ? AnnotationDictionaryKind.Category : AnnotationDictionaryKind.Plan;
+        var items = kind == AnnotationDictionaryKind.Category ? model.Dictionary?.Categories : model.Dictionary?.Plans;
         if (items is null || items.Length == 0)
         {
             annotationHint!.Text = "服务端未配置标注字典，暂时无法选择。";
             annotationHint.Visibility = Visibility.Visible;
             return;
         }
-        var stack = new StackPanel();
-        var ghost = ThemeStyle("GhostButton");
-        foreach (var item in items)
+
+        // 最近使用置顶，其余保持服务端字典顺序。
+        var recent = AnnotationRecentSettings.Load(kind);
+        int Rank(RemoteDictionaryItem item)
         {
-            var option = new Button
-            {
-                Content = new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis },
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(10, 5, 10, 5),
-                Margin = new Thickness(2, 1, 2, 1),
-                MinHeight = 28
-            };
-            if (ghost is not null) option.Style = ghost;
-            option.Click += (_, _) =>
-            {
-                if (ReferenceEquals(button, categoryPicker)) model.SelectCategory(item);
-                else model.Plan = item.Name;
-                if (pickerPopup is not null) pickerPopup.IsOpen = false;
-            };
-            stack.Children.Add(option);
+            int index = Array.FindIndex(recent, name => string.Equals(name, item.Name, StringComparison.OrdinalIgnoreCase));
+            return index < 0 ? int.MaxValue : index;
         }
+        var ordered = items.Select((item, index) => (Item: item, Index: index))
+            .OrderBy(pair => Rank(pair.Item)).ThenBy(pair => pair.Index)
+            .Select(pair => pair.Item).ToArray();
+
+        var stack = new StackPanel();
+        TextBox? search = null;
+        TextBlock? searchHint = null;
+        var content = new DockPanel { LastChildFill = true };
+        if (kind == AnnotationDictionaryKind.Category)
+        {
+            search = new TextBox
+            {
+                Height = 26, MinHeight = 0, FontSize = 11, Padding = new Thickness(22, 0, 6, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Style = ThemeStyle("ToolbarTextInput"), ToolTip = "筛选异常归类"
+            };
+            System.Windows.Automation.AutomationProperties.SetName(search, "筛选异常归类");
+            var searchIcon = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M10.5,6.5 A4,4 0 1 1 2.5,6.5 A4,4 0 1 1 10.5,6.5 M9.2,9.2 L12.5,12.5"),
+                StrokeThickness = 1.2, Width = 12, Height = 12, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 0, 0, 0), IsHitTestVisible = false
+            };
+            searchIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "MutedBrush");
+            searchHint = new TextBlock
+            {
+                Text = "筛选归类", FontSize = 11, Margin = new Thickness(22, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+            };
+            searchHint.SetResourceReference(TextBlock.ForegroundProperty, "SubtleBrush");
+            var searchHost = new Grid
+            {
+                Height = 26, Margin = new Thickness(8, 8, 8, 6),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            searchHost.Children.Add(search);
+            searchHost.Children.Add(searchIcon);
+            searchHost.Children.Add(searchHint);
+            DockPanel.SetDock(searchHost, Dock.Top);
+            content.Children.Add(searchHost);
+            search.TextChanged += (_, _) =>
+            {
+                searchHint.Visibility = string.IsNullOrEmpty(search.Text) ? Visibility.Visible : Visibility.Collapsed;
+                Rebuild();
+            };
+        }
+
         var scroll = new ScrollViewer
         {
             Content = stack,
-            MaxHeight = 320,
+            MaxHeight = 280,
+            Margin = new Thickness(0, 4, 0, 4),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        CreateAnnotationPopup(button, scroll).IsOpen = true;
+        content.Children.Add(scroll);
+        var popup = CreateAnnotationPopup(button, content);
+
+        void Rebuild()
+        {
+            stack.Children.Clear();
+            string query = search?.Text.Trim() ?? "";
+            var matches = ordered
+                .Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                .ToArray();
+            var ghost = ThemeStyle("GhostButton");
+            foreach (var item in matches)
+            {
+                var option = new Button
+                {
+                    Content = new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis },
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(10, 5, 10, 5),
+                    Margin = new Thickness(2, 1, 2, 1),
+                    MinHeight = 28
+                };
+                if (ghost is not null) option.Style = ghost;
+                option.Click += (_, _) =>
+                {
+                    if (ReferenceEquals(button, categoryPicker))
+                    {
+                        model.SelectCategory(item);
+                        AnnotationRecentSettings.Remember(AnnotationDictionaryKind.Category, item.Name);
+                    }
+                    else
+                    {
+                        model.Plan = item.Name;
+                        AnnotationRecentSettings.Remember(AnnotationDictionaryKind.Plan, item.Name);
+                    }
+                    if (pickerPopup is not null) pickerPopup.IsOpen = false;
+                };
+                stack.Children.Add(option);
+            }
+            if (matches.Length == 0)
+            {
+                var empty = new TextBlock { Text = "没有匹配的字典项", FontSize = 11, Margin = new Thickness(10, 8, 10, 8) };
+                empty.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                stack.Children.Add(empty);
+            }
+        }
+
+        if (search is not null)
+        {
+            search.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    stack.Children.OfType<Button>().FirstOrDefault()?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    popup.IsOpen = false;
+                }
+                else if (e.Key == Key.Down)
+                {
+                    var first = stack.Children.OfType<Button>().FirstOrDefault();
+                    if (first is not null) { e.Handled = true; first.Focus(); }
+                }
+            };
+        }
+        content.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            popup.IsOpen = false;
+        };
+        popup.Opened += (_, _) =>
+        {
+            if (search is not null) search.Focus();
+            else stack.Children.OfType<Button>().FirstOrDefault()?.Focus();
+        };
+        Rebuild();
+        popup.IsOpen = true;
     }
 
     private Popup CreateAnnotationPopup(Button anchor, UIElement content)
@@ -603,7 +845,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             StaysOpen = false,
             AllowsTransparency = true,
             Child = border,
-            Width = Math.Max(anchor.ActualWidth, 240)
+            Width = Math.Max(anchor.ActualWidth, 280)
         };
         pickerPopup = popup;
         return popup;

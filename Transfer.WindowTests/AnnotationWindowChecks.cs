@@ -190,9 +190,15 @@ internal static partial class RemoteWindowChecks
         string repositoryPath = Path.Combine(temp, "annotation-ui.json");
         await File.WriteAllTextAsync(repositoryPath, JsonSerializer.Serialize(new
         {
-            dictionary = new RemoteDictionary([new("category", "测试归类")], [new("plan", "测试方案")])
+            dictionary = new RemoteDictionary(
+                [new("category", "测试归类"), new("category2", "外观异常"), new("category3", "尺寸偏差")],
+                [new("plan", "测试方案"), new("plan2", "重新拍摄"), new("plan3", "复测")])
             {
-                Remarks = [new("预置备注", "预置备注")]
+                Remarks = Enumerable.Range(0, 40)
+                    .Select(index => index == 0
+                        ? new RemoteDictionaryItem("预置备注", "预置备注")
+                        : new RemoteDictionaryItem($"备注标签{index:00}", $"备注标签{index:00}"))
+                    .ToArray()
             },
             annotations = Array.Empty<RemoteAnnotation>()
         }));
@@ -260,6 +266,72 @@ internal static partial class RemoteWindowChecks
             if (FindDescendant<AnnotationPanel>(viewer) is null)
                 throw new Exception("标注表单应由独立 AnnotationPanel 承担");
             await WaitAsync(() => FindButton(viewer, "添加到备注：预置备注") is not null);
+            var remarkScroll = (ScrollViewer)AnnotationField(viewer, "remarkScroll");
+            remarkScroll.UpdateLayout();
+            if (remarkScroll.Height != 192 || remarkScroll.Visibility != Visibility.Visible
+                || remarkScroll.ScrollableHeight <= 0 || remarkScroll.VerticalScrollBarVisibility != ScrollBarVisibility.Auto)
+                throw new Exception("备注标签区应固定六行高度，标签较多时只在区域内滚动");
+            var contextBlock = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "A601 · 2026-11-20 · 批次 1001")
+                ?? throw new Exception("标注窗口应显示机台、日期和批次");
+            if (contextBlock.Foreground is not SolidColorBrush contextInk
+                || contextInk.Color != ((SolidColorBrush)viewer.FindResource("AccentBrush")).Color)
+                throw new Exception("批次信息应使用强调色高亮显示");
+            if (!FindTextBlocks(viewer).Any(block => block.Text.StartsWith("第 ", StringComparison.Ordinal)
+                    && block.Text.EndsWith(" / 2 张", StringComparison.Ordinal)))
+                throw new Exception("标注窗口应显示当前图片在批次中的位置");
+            var categoryPlaceholder = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "请选择异常归类")
+                ?? throw new Exception("异常归类应显示占位提示");
+            if (categoryPlaceholder.Foreground is not SolidColorBrush placeholderInk
+                || placeholderInk.Color != ((SolidColorBrush)viewer.FindResource("MutedBrush")).Color)
+                throw new Exception("未选择异常归类时应使用次要文字颜色");
+
+            var categoryPickerButton = (Button)AnnotationField(viewer, "categoryPicker");
+            categoryPickerButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var pickerPopup = AnnotationPopup(viewer);
+            var pickerContent = (DockPanel)((Border)pickerPopup.Child).Child;
+            var categorySearch = FindDescendant<TextBox>(pickerContent)
+                ?? throw new Exception("异常归类弹层应提供筛选框");
+            if (System.Windows.Automation.AutomationProperties.GetName(categorySearch) != "筛选异常归类")
+                throw new Exception("异常归类筛选框缺少语义名称");
+            var categoryHint = FindTextBlocks(pickerContent).FirstOrDefault(block => block.Text == "筛选归类")
+                ?? throw new Exception("异常归类筛选框应显示占位提示");
+            if (categoryHint.Visibility != Visibility.Visible) throw new Exception("异常归类筛选占位提示应可见");
+            categorySearch.Text = "外观";
+            if (categoryHint.Visibility != Visibility.Collapsed) throw new Exception("输入筛选内容后占位提示应隐藏");
+            var pickerOptions = (StackPanel)pickerContent.Children.OfType<ScrollViewer>().Single().Content;
+            var filteredOptions = pickerOptions.Children.OfType<Button>().ToArray();
+            if (filteredOptions.Length != 1 || filteredOptions[0].Content is not TextBlock { Text: "外观异常" })
+                throw new Exception("字典搜索应只保留匹配的选项");
+            pickerPopup.IsOpen = false;
+            categoryPickerButton.Focus();
+
+            var remarkFilterBox = (TextBox)AnnotationField(viewer, "remarkFilter");
+            var filterHint = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "筛选标签")
+                ?? throw new Exception("备注标签过滤框应显示占位提示");
+            if (filterHint.Visibility != Visibility.Visible) throw new Exception("备注标签过滤框占位提示应可见");
+            int RemarkTagCount()
+            {
+                int count = 0;
+                void Walk(DependencyObject parent)
+                {
+                    if (parent is Button button
+                        && System.Windows.Automation.AutomationProperties.GetName(button).StartsWith("备注标签：", StringComparison.Ordinal))
+                        count++;
+                    for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+                        Walk(VisualTreeHelper.GetChild(parent, index));
+                }
+                Walk(remarkScroll);
+                return count;
+            }
+            remarkFilterBox.Text = "备注标签0";
+            if (filterHint.Visibility != Visibility.Collapsed) throw new Exception("输入过滤内容后占位提示应隐藏");
+            remarkScroll.UpdateLayout();
+            if (RemarkTagCount() != 9) throw new Exception("备注标签过滤应只显示匹配项");
+            remarkFilterBox.Clear();
+            if (filterHint.Visibility != Visibility.Visible) throw new Exception("清空过滤后占位提示应恢复");
+            remarkScroll.UpdateLayout();
+            if (RemarkTagCount() != 40) throw new Exception("清空过滤后应恢复全部备注标签");
+
             var initialNote = (TextBox)AnnotationField(viewer, "noteBox");
             FindButton(viewer, "添加到备注：预置备注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (initialNote.Text != "预置备注") throw new Exception("默认进入应加载字典为可点击备注标签");
@@ -290,9 +362,26 @@ internal static partial class RemoteWindowChecks
                     throw new Exception("表单验证失败后应聚焦第一个缺失字段：" + name);
             }
             CheckMissingField("categoryPicker");
-            SelectAnnotationOption(viewer, "categoryPicker");
+            SelectAnnotationOption(viewer, "categoryPicker", "外观异常");
+            categoryPickerButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var recentPopup = AnnotationPopup(viewer);
+            var recentContent = (DockPanel)((Border)recentPopup.Child).Child;
+            var recentOptions = (StackPanel)recentContent.Children.OfType<ScrollViewer>().Single().Content;
+            if (recentOptions.Children.OfType<Button>().First().Content is not TextBlock { Text: "外观异常" })
+                throw new Exception("最近使用的异常归类应置顶");
+            recentPopup.IsOpen = false;
+            categoryPickerButton.Focus();
+            SelectAnnotationOption(viewer, "categoryPicker", "测试归类");
             CheckMissingField("planPicker");
-            SelectAnnotationOption(viewer, "planPicker");
+            var planPickerButton = (Button)AnnotationField(viewer, "planPicker");
+            planPickerButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var planPopup = AnnotationPopup(viewer);
+            var planContent = (DockPanel)((Border)planPopup.Child).Child;
+            if (FindDescendant<TextBox>(planContent) is not null)
+                throw new Exception("异常处理方案不应显示筛选框");
+            planPopup.IsOpen = false;
+            planPickerButton.Focus();
+            SelectAnnotationOption(viewer, "planPicker", "测试方案");
             var operatorInput = (TextBox)AnnotationField(viewer, "operatorBox");
             var operatorName = operatorInput.Text;
             operatorInput.Clear();
@@ -337,8 +426,8 @@ internal static partial class RemoteWindowChecks
             viewer = host.OwnedWindows.OfType<ImageViewer>().Single();
             if (viewer.CurrentPath != unannotatedImage.Path) throw new Exception("从图片行发起标注应打开所选图片");
             await WaitAsync(() => FindImage(viewer)?.Source is not null);
-            SelectAnnotationOption(viewer, "categoryPicker");
-            SelectAnnotationOption(viewer, "planPicker");
+            SelectAnnotationOption(viewer, "categoryPicker", "测试归类");
+            SelectAnnotationOption(viewer, "planPicker", "测试方案");
             FindButtonByContent(viewer, "提交标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !viewer.IsVisible && unannotatedImage.AnnotationStatus == "已标注" && annotate.IsEnabled);
             var history = await endpoint.GetAnnotationHistoryAsync(entry.Path);
@@ -628,7 +717,8 @@ internal static partial class RemoteWindowChecks
         var picker = (Button)AnnotationField(viewer, pickerName);
         picker.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var popup = AnnotationPopup(viewer);
-        var options = (StackPanel)((ScrollViewer)((Border)popup.Child).Child).Content;
+        var content = (DockPanel)((Border)popup.Child).Child;
+        var options = (StackPanel)content.Children.OfType<ScrollViewer>().Single().Content;
         options.Children.OfType<Button>().Single(button => name is null || button.Content is TextBlock text && text.Text == name)
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
@@ -643,6 +733,7 @@ internal static partial class RemoteWindowChecks
         {
             "noteBox" => "备注", "operatorBox" => "操作人", "categoryPicker" => "异常归类",
             "planPicker" => "异常处理方案", "annotationHistory" => "标注历史",
+            "remarkScroll" => "备注标签列表", "remarkFilter" => "过滤备注标签",
             _ => throw new ArgumentException(name)
         };
         DependencyObject? Find(DependencyObject parent)

@@ -824,7 +824,7 @@ public sealed class ImageViewer : Window
     private Task LoadAnnotationDictionaryAsync() => annotationPanel?.LoadAsync() ?? Task.CompletedTask;
     private Task LoadAnnotationForCurrentAsync()
     {
-        annotationPanel?.SelectImage(images[index]);
+        annotationPanel?.SelectImage(images[index], index + 1, images.Length);
         return Task.CompletedTask;
     }
 
