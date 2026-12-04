@@ -66,14 +66,26 @@ internal static partial class RemoteWindowChecks
         await CheckImageContextMenuAsync(imageWindow, Path.Combine(root, "early.png"));
         var stageField = typeof(ImageViewer).GetField("stage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) ?? throw new Exception("找不到图片舞台");
         var stageElement = (Grid)stageField.GetValue(imageWindow)!;
-        stageElement.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
-        await WaitAsync(() => nextArrow.Opacity > 0.3);
-        stageElement.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
-        await WaitAsync(() => nextArrow.Opacity < 0.05);
-        nextArrow.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
-        var arrowCaption = FindTextBlock(imageWindow, "下一张") ?? throw new Exception("缺少“下一张”悬停提示文字");
-        await WaitAsync(() => arrowCaption.Parent is Border { Opacity: > 0.5 });
-        nextArrow.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+        // The host's real pointer must not restart the hover animation during the simulated mouse leave.
+        var (left, top) = (imageWindow.Left, imageWindow.Top);
+        try
+        {
+            imageWindow.Left = imageWindow.Top = -32000;
+            await FlushAsync(imageWindow);
+            stageElement.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
+            await WaitAsync(() => nextArrow.Opacity > 0.3);
+            stageElement.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+            await WaitAsync(() => nextArrow.Opacity < 0.05);
+            nextArrow.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
+            var arrowCaption = FindTextBlock(imageWindow, "下一张") ?? throw new Exception("缺少“下一张”悬停提示文字");
+            await WaitAsync(() => arrowCaption.Parent is Border { Opacity: > 0.5 });
+            nextArrow.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+        }
+        finally
+        {
+            imageWindow.Left = left;
+            imageWindow.Top = top;
+        }
         Console.WriteLine("通过：图片切换箭头靠近显示、悬停提示与离开淡出");
         var thumbList = FindDescendant<ListBox>(imageWindow) ?? throw new Exception("缺少缩略图条");
         if (thumbList.Items.Count != 2) throw new Exception("缩略图数量错误：" + thumbList.Items.Count);
