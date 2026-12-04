@@ -160,6 +160,10 @@ public sealed class RemoteFileService : IAsyncDisposable
                     case "annotation-dictionary": response = new(true, Dictionary: await Annotations.DictionaryAsync(ct)); break;
                     case "annotation-dictionary-add": response = new(true, Dictionary: await Annotations.AddDictionaryItemAsync(request.Path, request.Text, ct)); break;
                     case "annotation-list": response = new(true, Annotations: await Annotations.ListAsync(request.Path, ct)); break;
+                    case "annotation-report":
+                        if (await SendAnnotationReportAsync(stream, request, ct) is not { } report) return;
+                        response = report;
+                        break;
                     case "ng-overview":
                         var query = NgBatchQuery ?? throw new IOException("服务端未配置 NG 总览查询");
                         response = new(true, NgDays: await Annotations.GetNgOverviewAsync(request.Path, request.StartDate, request.EndDate, query, ct));
@@ -174,6 +178,7 @@ public sealed class RemoteFileService : IAsyncDisposable
                         break;
                     case "annotation-add":
                     case "annotation-save": response = new(true, Annotation: await Annotations.SaveAsync(request, ct)); break;
+                    case "annotation-update": response = new(true, Annotation: await Annotations.UpdateAsync(request, ct)); break;
                     case "annotation-delete":
                         response = new(true, Total: await Annotations.DeleteImageAsync(request.Path, request.ImageName, ct,
                             request.RequireNgResult, request.NgResultId));
@@ -270,6 +275,51 @@ public sealed class RemoteFileService : IAsyncDisposable
             }
         }
     }
+    private async Task<RemoteResponse?> SendAnnotationReportAsync(Stream stream, RemoteRequest request, CancellationToken ct)
+    {
+        const int batchSize = 128;
+        using var report = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var disconnect = CancelReportOnDisconnectAsync(stream, report);
+        try
+        {
+            var batch = new List<RemoteAnnotation>(batchSize);
+            int total = 0;
+            await foreach (var row in Annotations.ReadReportAsync(request.StartDate, request.EndDate, request.Text, report.Token))
+            {
+                batch.Add(row);
+                total++;
+                if (batch.Count < batchSize) continue;
+                await Wire.WriteAsync(stream, new RemoteResponse(true, Annotations: batch.ToArray()), report.Token);
+                batch.Clear();
+            }
+            if (batch.Count > 0)
+                await Wire.WriteAsync(stream, new RemoteResponse(true, Annotations: batch.ToArray()), report.Token);
+            return new(true, Total: total, Stage: "完成");
+        }
+        catch (OperationCanceledException) when (report.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            report.Cancel();
+            await disconnect;
+        }
+    }
+
+    private static async Task CancelReportOnDisconnectAsync(Stream stream, CancellationTokenSource report)
+    {
+        // 报表请求发出后客户端只接收数据，关闭连接时及时取消数据库读取。
+        try
+        {
+            if (await stream.ReadAsync(new byte[1], report.Token) != 0)
+                Log.Debug("标注报表接收期间出现额外请求数据，结束当前查询");
+        }
+        catch (OperationCanceledException) when (report.IsCancellationRequested) { return; }
+        catch (IOException) { }
+        report.Cancel();
+    }
+
     private async Task ReportAsync(Stream stream, RemoteRequest request, string stage, double percent, long completed, long total, CancellationToken ct)
     {
         TransferProgress?.Invoke(new(request.RequestId, request.Path, stage, percent, completed, total));

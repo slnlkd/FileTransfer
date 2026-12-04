@@ -143,12 +143,14 @@ internal static partial class RemoteWindowChecks
         if (firstItem.BadgeVisibility != Visibility.Visible || leftList.Items.OfType<ImageThumbItem>().Skip(1).Any(item => item.Annotated))
             throw new Exception("只有实际标注过的图片应显示角标");
         await WaitAsync(() => FindTextBlocks(annotationWindow).Any(block => block.Text == "已标注 2 次"));
-        if (!FindTextBlocks(annotationWindow).Any(block => block.Text == annotationEntries[0].Name && block.Parent is StackPanel)
-            || !FindTextBlocks(annotationWindow).Any(block => block.Text == "最近一次 · 外观异常 / 重新拍摄" && block.IsVisible))
-            throw new Exception("当前图片名、标注次数和最近记录应分别显示");
+        if (!FindTextBlocks(annotationWindow).Any(block => block.Text == annotationEntries[0].Name && block.Parent is StackPanel))
+            throw new Exception("标注表单应显示当前图片名");
         if (!FindTextBlocks(annotationWindow).Any(block => block.Text == $"已标注 1 / {annotationEntries.Length} 张"))
             throw new Exception("进度必须按已标注图片数计算");
-        var historyButton = FindButton(annotationWindow, "查看标注历史") ?? throw new Exception("缺少图片历史入口");
+        var historyButton = FindButton(annotationWindow, "已标注 2 次，查看标注历史") ?? throw new Exception("缺少图片历史入口");
+        if (historyButton.ToolTip is not string summary
+            || !summary.StartsWith("最近一次 · 外观异常 / 重新拍摄", StringComparison.Ordinal))
+            throw new Exception("历史入口的悬停提示应显示最近一次标注");
         historyButton.ApplyTemplate();
         if (historyButton.FocusVisualStyle is not null
             || historyButton.Template.FindName("Chrome", historyButton) is not null)
@@ -201,10 +203,14 @@ internal static partial class RemoteWindowChecks
         var note = (TextBox)AnnotationField(annotationWindow, "noteBox");
         var preview = (Grid)typeof(ImageViewer).GetField("stage", viewerFields)!.GetValue(annotationWindow)!;
         var source = PresentationSource.FromVisual(annotationWindow);
-        var rightInNote = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Right) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-        note.RaiseEvent(rightInNote);
-        if (!rightInNote.Handled)
-            throw new Exception("标注窗口应在备注框获得焦点时接收方向键切图");
+        foreach (var direction in new[] { Key.Right, Key.Left })
+        {
+            var keyInNote = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, direction) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            note.RaiseEvent(keyInNote);
+            if (keyInNote.Handled || annotationWindow.CurrentPath != annotationEntries[0].Path)
+                throw new Exception("备注框应保留左右键移动光标，并停留在当前图片");
+        }
+        preview.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Right) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
         await WaitAsync(() => annotationWindow.CurrentPath == annotationEntries[1].Path);
         preview.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Left) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
         await WaitAsync(() => annotationWindow.CurrentPath == annotationEntries[0].Path);
@@ -231,7 +237,7 @@ internal static partial class RemoteWindowChecks
         annotationWindow.Height = annotationWindow.MinHeight;
         annotationWindow.Width = annotationWindow.MinWidth;
         annotationWindow.UpdateLayout();
-        var submitAction = FindButtonByContent(annotationWindow, "新增标注") ?? throw new Exception("找不到新增标注按钮");
+        var submitAction = FindButtonByContent(annotationWindow, "修改标注") ?? throw new Exception("找不到修改标注按钮");
         var revokeAction = FindButtonByContent(annotationWindow, "撤销标注") ?? throw new Exception("找不到撤销标注按钮");
         var formLayout = (DockPanel)form.Child;
         var formScroll = formLayout.Children.OfType<ScrollViewer>().Single();
@@ -247,8 +253,8 @@ internal static partial class RemoteWindowChecks
         await WaitAsync(() => annotationWindow.CurrentPath == annotationEntries[1].Path);
         await WaitAsync(() => FindTextBlocks(annotationWindow).Any(block => block.Text == "未标注"));
         if (!FindTextBlocks(annotationWindow).Any(block => block.Text == annotationEntries[1].Name && block.Parent is StackPanel)
-            || FindTextBlocks(annotationWindow).Any(block => block.Text.StartsWith("最近一次", StringComparison.Ordinal) && block.IsVisible))
-            throw new Exception("切到未标注图片时应更新文件名并隐藏上一张的标注摘要");
+            || historyButton.ToolTip is not null)
+            throw new Exception("切到未标注图片时应更新文件名并清除上一张的标注摘要提示");
         annotationWindow.Width = annotationWindow.MinWidth;
         CheckAnnotationTitle(annotationWindow, annotationEntries[1].Name, annotationPath);
         leftList.SelectedIndex = 1;
@@ -279,7 +285,7 @@ internal static partial class RemoteWindowChecks
         AnswerDraftConfirmation(true);
         annotationWindow.Close();
         if (annotationWindow.IsVisible) throw new Exception("确认放弃后应关闭标注窗口");
-        Console.WriteLine("通过：标注窗口布局、全窗口方向键切图、标注进度、历史和已标注筛选");
+        Console.WriteLine("通过：标注窗口布局、备注框保留方向键、预览方向键切图、标注进度、历史和已标注筛选");
         // 大图默认适应窗口，实际大小按钮应能来回切换而不是点一次就禁用。
         var bigBitmap = BitmapSource.Create(2000, 1500, 96, 96, PixelFormats.Bgra32, null, new byte[2000 * 1500 * 4], 2000 * 4);
         var bigEncoder = new PngBitmapEncoder();

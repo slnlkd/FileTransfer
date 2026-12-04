@@ -115,11 +115,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-ng.ps1
     FileTransfer.Client-1.6.2-win-x64.zip
 ```
 
-生成更新包：
+在 GitHub 的 **Actions → 内网发版与 CI → Run workflow** 中填写客户端版本和更新说明。流水线运行 Release 构建、冒烟测试和完整 WPF 回归，通过后可下载 `FileTransfer.Client-<版本>-update` 产物。勾选「同时生成服务端部署包」时，还会生成单独的服务端 ZIP，版本沿用服务端项目版本。
+
+将客户端产物的外层 ZIP 解压一次，然后在能写入服务端 `updates` 目录的电脑上运行：
+
+```powershell
+pwsh -NoProfile -File .\Local\install-client-update.ps1 -SourceDirectory .\FileTransfer.Client-2.1.1-update -Destination D:\RPASoftwares\FileTransfer\FileTransfer.Server\updates
+```
+
+`-Destination` 也可使用有写权限的 UNC 路径。脚本校验 ZIP 的 SHA-256，先放好新包再切换 `manifest.json`，并保留旧 ZIP 供已经开始下载的客户端使用。需要更新服务端时，按现场部署流程替换服务端并重启，再发布依赖新接口的客户端。
+
+也可以在本机生成更新包：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-update.ps1 -Version 1.6.2 -Notes "本次更新说明"
-# 直接复制到服务端更新目录（会清理旧版本 zip）
+# 打包后通过相同的安装脚本发布到服务端 updates 目录
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-update.ps1 -Version 1.6.2 -Notes "本次更新说明" -Destination D:\RPASoftwares\FileTransfer\FileTransfer.Server\updates
 ```
 

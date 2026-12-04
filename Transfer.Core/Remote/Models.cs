@@ -34,6 +34,7 @@ public record RemoteAnnotation(string FolderPath,
     string? BatchNumber = null, string? CategoryName = null, string? PlanName = null,
     string? Note = null, string? Operator = null, DateTime? UpdatedAt = null, string? ImageName = null)
 {
+    public string? AnnotationId { get; init; }
     public string? CategoryDictionaryId { get; init; }
 }
 public record RemoteDictionaryItem(string Code, string Name)
@@ -59,6 +60,11 @@ public record RemoteRequest(string Command, string Path = "", string? Text = nul
     public bool RequireNgResult { get; init; }
     public string? NgResultId { get; init; }
     public string? CategoryDictionaryId { get; init; }
+    public string? AnnotationId { get; init; }
+    public DateTime? AnnotationTime { get; init; }
+    public string? PreviousCategory { get; init; }
+    public string? PreviousPlan { get; init; }
+    public string? PreviousNote { get; init; }
 }
 public record RemoteResponse(bool Ok, string? Error = null, RemoteEntry[]? Entries = null, string? Text = null,
     string? Version = null, string? EncodingName = null, long Length = 0, ProcessState? Process = null, string? RootName = null,

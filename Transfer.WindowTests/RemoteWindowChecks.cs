@@ -35,7 +35,7 @@ internal static partial class RemoteWindowChecks
             case "logs": await CheckLogDirectoryOpeningAsync(temp); break;
             case "annotation": await CheckAnnotationReopenAsync(temp); await CheckServerAnnotationPanelAsync(temp); await CheckAnnotationWriteNavigationAsync(temp); break;
             case "interaction": await CheckNextNgBatchAsync(temp); break;
-            case "annotation-database": await CheckAnnotationDatabaseWindowAsync(temp); break;
+            case "annotation-report": await CheckAnnotationReportWindowAsync(temp); break;
             default: throw new ArgumentException("未知测试分组：" + group);
         }
     }
@@ -60,7 +60,7 @@ internal static partial class RemoteWindowChecks
         await CheckAnnotationReopenAsync(temp);
         await CheckServerAnnotationPanelAsync(temp);
         await CheckAnnotationWriteNavigationAsync(temp);
-        await CheckAnnotationDatabaseWindowAsync(temp);
+        await CheckAnnotationReportWindowAsync(temp);
         await CheckNextNgBatchAsync(temp);
         string root = Path.Combine(temp, "remote-ui"); Directory.CreateDirectory(root);
         Directory.CreateDirectory(Path.Combine(root, "文本"));
@@ -639,16 +639,16 @@ internal static partial class RemoteWindowChecks
             var themeGlyph = (System.Windows.Shapes.Path)updateClient.FindName("ThemeIcon");
             var logsGlyph = (System.Windows.Shapes.Path)(FindButton(updateClient, "查看日志")
                 ?? throw new Exception("缺少日志按钮")).Content;
-            var databaseButton = FindButton(updateClient, "标注数据库") ?? throw new Exception("缺少标注数据库按钮");
-            if (databaseButton.Content is not System.Windows.Shapes.Path databaseGlyph
-                || !ReferenceEquals(databaseButton.Style, updateClient.FindResource("RoundIconButton")))
-                throw new Exception("标注数据库应使用与主题和日志一致的圆形图标按钮");
-            foreach (var glyph in new[] { databaseGlyph, themeGlyph, logsGlyph })
+            var reportButton = FindButton(updateClient, "标注报表") ?? throw new Exception("缺少标注报表按钮");
+            if (reportButton.Content is not System.Windows.Shapes.Path reportGlyph
+                || !ReferenceEquals(reportButton.Style, updateClient.FindResource("RoundIconButton")))
+                throw new Exception("标注报表应使用与主题和日志一致的圆形图标按钮");
+            foreach (var glyph in new[] { reportGlyph, themeGlyph, logsGlyph })
             {
                 Console.WriteLine($"工具栏图标尺寸：{glyph.Name}，容器 {glyph.ActualWidth} × {glyph.ActualHeight}，图形 {glyph.RenderedGeometry.Bounds}");
                 if (glyph.ActualWidth <= 0 || glyph.ActualWidth > 14.01 || Math.Abs(glyph.ActualHeight - 14) > 0.01
                     || glyph.RenderedGeometry.Bounds.Height > 14.01)
-                    throw new Exception("实际窗口中的数据库、主题与日志图标应限制在 14 个逻辑像素内");
+                    throw new Exception("实际窗口中的报表、主题与日志图标应限制在 14 个逻辑像素内");
             }
             if (Environment.GetEnvironmentVariable("FILETRANSFER_TOOLBAR_PREVIEW") is { Length: > 0 } previewPath)
             {
@@ -955,7 +955,8 @@ internal static partial class RemoteWindowChecks
     {
         window.UpdateLayout();
         var path = FindTextBlocks(window).Single(block => block.Text == folderPath);
-        var title = FindTextBlocks(window).Single(block => Equals(block.ToolTip, window.CurrentPath));
+        var title = FindTextBlocks(window).Single(block => block.TextAlignment == TextAlignment.Center
+            && Equals(block.ToolTip, window.CurrentPath));
         var pathCenter = path.TranslatePoint(new Point(0, path.ActualHeight / 2), window);
         var titleCenter = title.TranslatePoint(new Point(title.ActualWidth / 2, title.ActualHeight / 2), window);
         if (Math.Abs(pathCenter.Y - titleCenter.Y) > 1 || Math.Abs(titleCenter.X - window.ActualWidth / 2) > 1
@@ -966,7 +967,8 @@ internal static partial class RemoteWindowChecks
     private static void CheckAnnotationTitle(ImageViewer window, string name, string folderPath)
     {
         window.UpdateLayout();
-        var title = FindTextBlocks(window).SingleOrDefault(block => block.Text == name && Equals(block.ToolTip, window.CurrentPath))
+        var title = FindTextBlocks(window).SingleOrDefault(block => block.TextAlignment == TextAlignment.Center
+            && block.Text == name && Equals(block.ToolTip, window.CurrentPath))
             ?? throw new Exception("标注窗口标题栏应显示当前图片名");
         var path = FindTextBlocks(window).Single(block => block.Text == folderPath);
         double titleCenter = title.TranslatePoint(new Point(title.ActualWidth / 2, 0), window).X;

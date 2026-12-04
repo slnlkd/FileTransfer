@@ -845,8 +845,12 @@
                                                     <DataTemplate>
                                                         <Button MinWidth="50" MaxWidth="220" Margin="0,0,6,4" Padding="6,0"
                                                                 HorizontalContentAlignment="Stretch" Click="NgBatch_Click"
+                                                                ContextMenuOpening="NgBatch_ContextMenuOpening"
                                                                 AutomationProperties.Name="{Binding Name, StringFormat=标注批次 {0}}"
                                                                 Style="{StaticResource NgBatchButton}">
+                                                            <Button.ContextMenu>
+                                                                <ContextMenu />
+                                                            </Button.ContextMenu>
                                                             <Button.ToolTip>
                                                                 <ToolTip>
                                                                     <StackPanel>

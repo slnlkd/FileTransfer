@@ -31,8 +31,6 @@ public partial class RemoteBrowser : UserControl
     private readonly ViewerCoordinator viewers = new();
     private BrowserAnnotationWorkflow? annotationWorkflow;
     private ImageViewer? annotationWindow => viewers.AnnotationWindow;
-    private Dictionary<string, RemoteAnnotation>? annotationIndex;
-    private string? annotationReadError;
     private bool rebuilding;
     private bool suppressTreeSelected;
     // 逐级展开并选中时，Expanded 处理器不能再拉一次子项，否则会把刚选中的节点替换掉。
@@ -91,7 +89,7 @@ public partial class RemoteBrowser : UserControl
     {
         InitializeComponent();
         viewers.AnnotationWindowChanged += UpdateAnnotateButton;
-        navigation.PageReceived += ApplyAnnotationStatuses;
+        navigation.PageReceived += page => annotationWorkflow?.ApplyListingRows(page);
         busyIndicatorTimer.Tick += (_, _) => DisplayBusyIndicator();
         ((ContextMenu)FindResource("ColumnSettingsMenu")).Opened += ColumnSettings_Opened;
         FileGrid.Columns[0].SortDirection = ListSortDirection.Ascending;
@@ -159,8 +157,6 @@ public partial class RemoteBrowser : UserControl
         navigation.InvalidateCache();
         FolderTree.Items.Clear();
         FileGrid.ItemsSource = null;
-        annotationIndex = null;
-        annotationReadError = null;
         FileGrid.SelectionMode = DataGridSelectionMode.Extended;
         ShowDisconnectedPath();
         UpdateItemCount();
@@ -195,8 +191,7 @@ public partial class RemoteBrowser : UserControl
             }
             var nameDirection = FileGrid.Columns[0].SortDirection;
             scrollResetPending = false;
-            annotationIndex = null;
-            annotationReadError = null;
+            annotationWorkflow?.ResetListing();
             FileGrid.SelectionMode = IsDateDirectory(path) ? DataGridSelectionMode.Single : DataGridSelectionMode.Extended;
             FileGrid.ItemsSource = entries;
             if (nameDirection is { } direction && CollectionViewSource.GetDefaultView(entries) is ListCollectionView view)
@@ -959,8 +954,28 @@ public partial class RemoteBrowser : UserControl
     private async void NgBatch_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: RemoteNgBatch batch })
-            await OpenAnnotationAsync(new(batch.Name, batch.Path, true, 0, default, default));
+            await OpenAnnotationAsync(BatchEntry(batch));
     }
+
+    private void NgBatch_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not Button { DataContext: RemoteNgBatch batch } card
+            || client is not { } endpoint || IsBusy || annotationWindow is not null)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var copy = CreateFileMenuItem("复制文件夹", "IconRestoreGeometry");
+        copy.Click += async (_, _) =>
+        {
+            if (ReferenceEquals(client, endpoint) && annotationWindow is null)
+                await CopyToClipboardAsync(BatchEntry(batch));
+        };
+        card.ContextMenu = new ContextMenu { Items = { copy } };
+    }
+
+    private static RemoteEntry BatchEntry(RemoteNgBatch batch) => new(batch.Name, batch.Path, true, 0, default, default);
 
     private async Task FocusNextNgBatchAsync(string completedFolder)
     {
@@ -1065,29 +1080,28 @@ public partial class RemoteBrowser : UserControl
         if (window.AnnotationOutcome == AnnotationWriteKind.Submit && window.SavedAnnotation is { } saved)
         {
             var timer = Stopwatch.StartNew();
-            workflow.InvalidateRevocation(folder);
-            ApplyFileAnnotationChange(folder, saved.ImageName, saved, true);
+            var result = workflow.RecordSubmission(folder, saved);
+            ApplyWriteToListing(workflow, result);
             if (isCurrentOverview())
             {
-                UpdateOverviewBatch(folder, true);
+                UpdateOverviewBatch(folder, result.BatchHasAnnotations);
                 await FocusNextNgBatchAsync(folder);
             }
             Log.Debug("标注成功到恢复操作耗时 {ElapsedMs} ms；目录 {RemoteDirectory}", timer.ElapsedMilliseconds, folder);
         }
+        else if (window.AnnotationOutcome == AnnotationWriteKind.Edit && window.SavedAnnotation is { } edited)
+        {
+            if (NgFilterEnabled && workflow.ApplyWriteToListing(
+                new(folder, edited.ImageName, edited, edited, true), entries, onlyExistingRecord: true))
+                FileGrid.Items.Refresh();
+        }
         else if (window.AnnotationOutcome == AnnotationWriteKind.Revoke)
         {
             if (isCurrentOverview()) ngProgress.InvalidateQueryResponse();
-            var state = await workflow.ReadAfterRevokeAsync(folder);
+            var result = await workflow.ReadAfterRevokeAsync(folder, Path.GetFileName(window.CurrentPath));
             if (!isCurrent()) return;
-            if (state is not null)
-            {
-                string image = Path.GetFileName(window.CurrentPath);
-                var latest = directory == folder
-                    ? state.History.FirstOrDefault(item => string.Equals(item.ImageName, image, StringComparison.OrdinalIgnoreCase))
-                    : state.History.FirstOrDefault();
-                ApplyFileAnnotationChange(folder, image, latest, state.HasAnnotations);
-            }
-            if (isCurrentOverview()) UpdateOverviewBatch(folder, state?.HasAnnotations);
+            if (result is not null) ApplyWriteToListing(workflow, result);
+            if (isCurrentOverview()) UpdateOverviewBatch(folder, result?.BatchHasAnnotations);
         }
 
         void UpdateOverviewBatch(string path, bool? annotated)
@@ -1103,83 +1117,30 @@ public partial class RemoteBrowser : UserControl
         }
     }
 
-    private void ApplyFileAnnotationChange(string folder, string? image, RemoteAnnotation? annotation, bool batchAnnotated)
+    private void ApplyWriteToListing(BrowserAnnotationWorkflow workflow, BrowserAnnotationWorkflow.WriteResult result)
     {
-        if (!NgFilterEnabled || annotationIndex is null) return;
-        bool imageList = directory == folder;
-        if (!imageList && directory != ParentPath(folder)) return;
-        string? key = imageList ? image : BatchNames.Normalize(Path.GetFileName(folder));
-        if (string.IsNullOrEmpty(key)) return;
-        if (annotation is not null) annotationIndex[key] = annotation;
-        else if (imageList || !batchAnnotated) annotationIndex.Remove(key);
-        else return;
-        ApplyAnnotationStatuses(entries.Where(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase)));
-        FileGrid.Items.Refresh();
+        if (NgFilterEnabled && workflow.ApplyWriteToListing(result, entries)) FileGrid.Items.Refresh();
     }
     // 只看 NG 时，日期层显示批次状态，批次层显示每张图片的状态。
     private async Task RefreshAnnotationStatusAsync(string path, CancellationToken ct)
     {
         var column = FileGrid.Columns[^1];
+        var workflow = annotationWorkflow;
+        if (workflow is null) return;
         bool imageList = IsDateDirectory(ParentPath(path));
-        if (!NgFilterEnabled || (!imageList && !IsDateDirectory(path)))
+        bool showStatus = NgFilterEnabled && (imageList || IsDateDirectory(path));
+        if (showStatus)
         {
-            annotationIndex = null;
-            annotationReadError = null;
-            column.Visibility = Visibility.Collapsed;
-            ApplyAnnotationStatuses(entries);
-            FileGrid.Items.Refresh();
-            UpdateAnnotateButton();
-            return;
+            int version = navigationVersion;
+            bool Current() => ReferenceEquals(workflow, annotationWorkflow) && version == navigationVersion && NgFilterEnabled;
+            if (!await workflow.LoadListingAsync(path, imageList, Current, ct) || !Current()) return;
+            if (workflow.ListingError is { } error) SetStatus(error, "WarningBrush");
         }
-        int version = navigationVersion;
-        try
-        {
-            var items = imageList ? await Endpoint.GetAnnotationHistoryAsync(path, ct) : await Endpoint.ListAnnotationsAsync(path, ct);
-            if (version != navigationVersion || !NgFilterEnabled) return;
-            var key = imageList ? (Func<RemoteAnnotation, string?>)(item => item.ImageName)
-                : item => BatchNames.Normalize(item.BatchNumber);
-            annotationIndex = items.Where(item => !string.IsNullOrEmpty(key(item)))
-                .GroupBy(item => key(item)!, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-            annotationReadError = null;
-        }
-        catch (Exception ex)
-        {
-            if (version != navigationVersion || !NgFilterEnabled) return;
-            // 服务端不支持或数据库出错时，列仍然保留并标记为未知，同时在状态栏提示原因。
-            Log.Warning(ex, "读取标注状态失败；目录 {RemoteDirectory}", path);
-            annotationIndex = null;
-            annotationReadError = "读取标注状态失败：" + ex.Message;
-            SetStatus("读取标注状态失败：" + ex.Message, "WarningBrush");
-        }
-        ApplyAnnotationStatuses(entries);
-        column.Visibility = Visibility.Visible;
+        else workflow.ResetListing();
+        workflow.ApplyListingRows(entries);
+        column.Visibility = showStatus ? Visibility.Visible : Visibility.Collapsed;
         FileGrid.Items.Refresh();
         UpdateAnnotateButton();
-    }
-    private void ApplyAnnotationStatuses(IEnumerable<RemoteEntry> rows)
-    {
-        bool imageList = IsDateDirectory(ParentPath(directory));
-        foreach (var entry in rows)
-        {
-            if (!(imageList ? entry.IsImage : entry.IsDirectory))
-            {
-                entry.AnnotationStatus = entry.AnnotationTip = "";
-                continue;
-            }
-            // 保留完整批次号，避免同后缀的旧目录和不同服务器目录共享标注状态。
-            string lookup = imageList ? entry.Name : BatchNames.Normalize(entry.Name);
-            if (annotationIndex is not null && annotationIndex.TryGetValue(lookup, out var annotation))
-            {
-                entry.AnnotationStatus = "已标注";
-                entry.AnnotationTip = $"{annotation.CategoryName} / {annotation.PlanName}\n{annotation.Operator} · {AnnotationContext.GetDisplayTime(annotation.UpdatedAt):yyyy-MM-dd HH:mm}";
-            }
-            else
-            {
-                entry.AnnotationStatus = annotationReadError is not null ? "未知" : annotationIndex is not null ? "未标注" : "";
-                entry.AnnotationTip = annotationReadError ?? entry.AnnotationStatus;
-            }
-        }
     }
     private async Task SelectAllAsync()
     {

@@ -213,6 +213,8 @@ internal static class AnnotationStateChecks
             if (SaveError is not null) throw SaveError;
             return record;
         }
+        public Task<RemoteAnnotation> UpdateAsync(string folder, string image, RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct)
+            => Task.FromResult(original with { CategoryName = changes.CategoryName, PlanName = changes.PlanName, Note = changes.Note });
         public Task<int> DeleteImageAsync(string folder, string image, CancellationToken ct)
         {
             Deletes++; LastDeleted = image; return Task.FromResult(2);

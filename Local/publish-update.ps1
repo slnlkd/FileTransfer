@@ -13,7 +13,9 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-update.ps1 -Version 1.6.2 -NotesFile .\notes.txt -Destination D:\RPASoftwares\FileTransfer\FileTransfer.Server\updates
 #>
 param(
-    [Parameter(Mandatory = $true)][string]$Version,
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z')]
+    [string]$Version,
     [string]$Notes = '',
     [string]$NotesFile = '',
     [string]$Destination = ''
@@ -24,23 +26,24 @@ if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
     $Notes = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $NotesFile), [Text.Encoding]::UTF8).Trim()
 }
 $root = Split-Path -Parent $PSScriptRoot
-Set-Location $root
 
 # 交付目录：只放 manifest.json 和 zip，避免把 publish 构建产物一起拷到服务端。
 $output = Join-Path $root "artifacts\updates\$Version"
-# 构建目录：与交付目录分开。
-$publish = Join-Path $root "artifacts\publish\updates\$Version"
-Remove-Item $output -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item $publish -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $output, $publish | Out-Null
+if (Test-Path -LiteralPath $output) { throw "发布目录已存在：$output" }
+$working = Join-Path $root "artifacts\publish\updates\$Version-$([Guid]::NewGuid().ToString('N'))"
+$publish = Join-Path $working 'client'
+New-Item -ItemType Directory -Force -Path $publish | Out-Null
 
 Write-Host "正在发布 FileTransfer.Client v$Version …"
-dotnet publish .\RemoteFiles.Client\RemoteFiles.Client.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $publish
+$project = Join-Path $root 'RemoteFiles.Client\RemoteFiles.Client.csproj'
+dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false "-p:Version=$Version" -o $publish
 if ($LASTEXITCODE -ne 0) { throw '客户端发布失败' }
+$assembly = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $publish 'FileTransfer.Client.dll'))
+if ($assembly.Version.ToString(3) -ne $Version) { throw '客户端程序集与更新清单版本不一致。' }
 
-Copy-Item 'README.md' $publish -Force
+Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $publish
 $zipName = "FileTransfer.Client-$Version-win-x64.zip"
-$zip = Join-Path $output $zipName
+$zip = Join-Path $working $zipName
 Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zip -Force
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
 $manifest = @{
@@ -50,16 +53,14 @@ $manifest = @{
     notes   = $Notes
 } | ConvertTo-Json
 # 显式写成无 BOM 的 UTF-8，避免不同 PowerShell 版本的编码差异。
-[IO.File]::WriteAllText((Join-Path $output 'manifest.json'), $manifest, (New-Object Text.UTF8Encoding($false)))
+[IO.Directory]::CreateDirectory((Split-Path -Parent $output)) | Out-Null
+New-Item -ItemType Directory -Path $output | Out-Null
+[IO.File]::Move($zip, (Join-Path $output $zipName))
+$zip = Join-Path $output $zipName
+[IO.File]::WriteAllText((Join-Path $output 'manifest.json'), $manifest, [Text.UTF8Encoding]::new($false))
 
 if (-not [string]::IsNullOrWhiteSpace($Destination)) {
-    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    # 清理旧版本更新包，避免 updates 目录里同时存在多个 zip。
-    Get-ChildItem -Path $Destination -Filter '*Files.Client-*-win-x64.zip' -File -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
-    Copy-Item $zip (Join-Path $Destination $zipName) -Force
-    Copy-Item (Join-Path $output 'manifest.json') (Join-Path $Destination 'manifest.json') -Force
-    Write-Host "已复制到更新目录：$Destination"
+    & (Join-Path $PSScriptRoot 'install-client-update.ps1') -SourceDirectory $output -Destination $Destination
 }
 
 Write-Host ''

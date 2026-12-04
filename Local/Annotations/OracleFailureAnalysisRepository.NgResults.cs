@@ -179,7 +179,7 @@ internal sealed partial class OracleFailureAnalysisRepository
         return id;
     }
 
-    private async Task<string?> FindLatestCategoryAsync(OracleConnection connection, OracleTransaction transaction, string table,
+    private async Task<(string? Id, string? Category)> FindLatestBatchAnnotationAsync(OracleConnection connection, OracleTransaction transaction, string table,
         string equipment, DateTime date, string batch, CancellationToken ct)
     {
         string sql = OracleAnnotationSql.SelectRemainingCategory(table);
@@ -189,8 +189,6 @@ internal sealed partial class OracleFailureAnalysisRepository
         command.Parameters.Add("batchDate", OracleDbType.Date).Value = date.Date;
         command.Parameters.Add("batch", OracleDbType.NVarchar2, 32).Value = BatchNames.Normalize(batch);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct)) return null;
-        string? category = Text(reader, 0);
-        return string.IsNullOrEmpty(category) ? throw new IOException("剩余标注缺少异常归类，无法同步 Parameter3。") : category;
+        return await reader.ReadAsync(ct) ? (Text(reader, 1), Text(reader, 0)) : (null, null);
     }
 }

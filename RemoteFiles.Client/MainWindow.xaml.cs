@@ -23,7 +23,7 @@ public partial class MainWindow : Window
     private readonly ClientUpdateService updateService = new();
     private RemoteUpdateInfo? pendingUpdate;
     private LogViewer? logViewer;
-    private AnnotationDatabaseWindow? annotationDatabaseWindow;
+    private AnnotationReportWindow? annotationReportWindow;
     // 连接期间每 10 秒静默探测一次服务端更新清单，发布后无需重连即可出现蓝色提示。
     private static readonly TimeSpan UpdatePollInterval = TimeSpan.FromSeconds(10);
     private readonly DispatcherTimer updateTimer = new() { Interval = UpdatePollInterval };
@@ -80,7 +80,7 @@ public partial class MainWindow : Window
             return;
         }
         connecting = true; ConnectButton.IsEnabled = false; EndpointBox.IsEnabled = false; Browser.IsEnabled = false;
-        annotationDatabaseWindow?.Close();
+        annotationReportWindow?.Close();
         updateCheck?.Cancel();
         updateCheck = null;
         pendingUpdate = null;
@@ -232,22 +232,22 @@ public partial class MainWindow : Window
             Dialog.Notify(this, "更新失败：" + ex.Message, "检查更新", DialogTone.Warning);
         }
     }
-    private void AnnotationDatabase_Click(object sender, RoutedEventArgs e)
+    private void AnnotationReport_Click(object sender, RoutedEventArgs e)
     {
         if (connecting || connectedPort == 0)
         {
             SetStatus("请先连接服务端。", ThemeBrush("WarningBrush"));
             return;
         }
-        if (annotationDatabaseWindow is { } existing)
+        if (annotationReportWindow is { } existing)
         {
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
             existing.Activate();
             return;
         }
-        var window = new AnnotationDatabaseWindow(new RemoteFileClient(connectedHost, connectedPort)) { Owner = this, Icon = Icon };
-        annotationDatabaseWindow = window;
-        window.Closed += (_, _) => annotationDatabaseWindow = null;
+        var window = new AnnotationReportWindow(new(connectedHost, connectedPort)) { Owner = this, Icon = Icon };
+        annotationReportWindow = window;
+        window.Closed += (_, _) => annotationReportWindow = null;
         window.Show();
     }
 

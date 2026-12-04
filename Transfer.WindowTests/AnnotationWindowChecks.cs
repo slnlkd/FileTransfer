@@ -184,7 +184,7 @@ internal static partial class RemoteWindowChecks
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using (var output = File.Create(Path.Combine(root, batch, "image.png"))) encoder.Save(output);
-        File.Copy(Path.Combine(root, batch, "image.png"), Path.Combine(root, batch, "other.png"));
+        File.Copy(Path.Combine(root, batch, "image.png"), Path.Combine(root, batch, "other_20261120161920_设备复核_低倍切割道显示不全.png"));
         File.Copy(Path.Combine(root, batch, "image.png"), Path.Combine(root, dateFolder, "1004", "image.png"));
 
         string repositoryPath = Path.Combine(temp, "annotation-ui.json");
@@ -293,11 +293,7 @@ internal static partial class RemoteWindowChecks
                 ?? throw new Exception("异常归类弹层应提供筛选框");
             if (System.Windows.Automation.AutomationProperties.GetName(categorySearch) != "筛选异常归类")
                 throw new Exception("异常归类筛选框缺少语义名称");
-            var categoryHint = FindTextBlocks(pickerContent).FirstOrDefault(block => block.Text == "筛选归类")
-                ?? throw new Exception("异常归类筛选框应显示占位提示");
-            if (categoryHint.Visibility != Visibility.Visible) throw new Exception("异常归类筛选占位提示应可见");
             categorySearch.Text = "外观";
-            if (categoryHint.Visibility != Visibility.Collapsed) throw new Exception("输入筛选内容后占位提示应隐藏");
             var pickerOptions = (StackPanel)pickerContent.Children.OfType<ScrollViewer>().Single().Content;
             var filteredOptions = pickerOptions.Children.OfType<Button>().ToArray();
             if (filteredOptions.Length != 1 || filteredOptions[0].Content is not TextBlock { Text: "外观异常" })
@@ -306,9 +302,12 @@ internal static partial class RemoteWindowChecks
             categoryPickerButton.Focus();
 
             var remarkFilterBox = (TextBox)AnnotationField(viewer, "remarkFilter");
-            var filterHint = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "筛选标签")
-                ?? throw new Exception("备注标签过滤框应显示占位提示");
-            if (filterHint.Visibility != Visibility.Visible) throw new Exception("备注标签过滤框占位提示应可见");
+            var addRemarkTag = FindButton(viewer, "新增备注标签")!;
+            viewer.UpdateLayout();
+            if (Math.Abs(remarkFilterBox.ActualHeight - 26) > 0.5
+                || Math.Abs(remarkFilterBox.ActualHeight - addRemarkTag.ActualHeight) > 0.5
+                || Math.Abs(remarkFilterBox.TranslatePoint(new Point(), viewer).Y - addRemarkTag.TranslatePoint(new Point(), viewer).Y) > 0.5)
+                throw new Exception("备注筛选框和新增标签按钮应以 26 个逻辑像素高对齐");
             int RemarkTagCount()
             {
                 int count = 0;
@@ -324,11 +323,9 @@ internal static partial class RemoteWindowChecks
                 return count;
             }
             remarkFilterBox.Text = "备注标签0";
-            if (filterHint.Visibility != Visibility.Collapsed) throw new Exception("输入过滤内容后占位提示应隐藏");
             remarkScroll.UpdateLayout();
             if (RemarkTagCount() != 9) throw new Exception("备注标签过滤应只显示匹配项");
             remarkFilterBox.Clear();
-            if (filterHint.Visibility != Visibility.Visible) throw new Exception("清空过滤后占位提示应恢复");
             remarkScroll.UpdateLayout();
             if (RemarkTagCount() != 40) throw new Exception("清空过滤后应恢复全部备注标签");
 
@@ -364,12 +361,12 @@ internal static partial class RemoteWindowChecks
             CheckMissingField("categoryPicker");
             SelectAnnotationOption(viewer, "categoryPicker", "外观异常");
             categoryPickerButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var recentPopup = AnnotationPopup(viewer);
-            var recentContent = (DockPanel)((Border)recentPopup.Child).Child;
-            var recentOptions = (StackPanel)recentContent.Children.OfType<ScrollViewer>().Single().Content;
-            if (recentOptions.Children.OfType<Button>().First().Content is not TextBlock { Text: "外观异常" })
-                throw new Exception("最近使用的异常归类应置顶");
-            recentPopup.IsOpen = false;
+            var fixedPopup = AnnotationPopup(viewer);
+            var fixedContent = (DockPanel)((Border)fixedPopup.Child).Child;
+            var fixedOptions = (StackPanel)fixedContent.Children.OfType<ScrollViewer>().Single().Content;
+            if (fixedOptions.Children.OfType<Button>().First().Content is not TextBlock { Text: "测试归类" })
+                throw new Exception("字典下拉顺序应保持固定，不随最近使用变化");
+            fixedPopup.IsOpen = false;
             categoryPickerButton.Focus();
             SelectAnnotationOption(viewer, "categoryPicker", "测试归类");
             CheckMissingField("planPicker");
@@ -426,6 +423,19 @@ internal static partial class RemoteWindowChecks
             viewer = host.OwnedWindows.OfType<ImageViewer>().Single();
             if (viewer.CurrentPath != unannotatedImage.Path) throw new Exception("从图片行发起标注应打开所选图片");
             await WaitAsync(() => FindImage(viewer)?.Source is not null);
+            var panel = FindDescendant<AnnotationPanel>(viewer)!;
+            var imageList = (ListBox)typeof(ImageViewer).GetField("annotationList", fieldFlags)!.GetValue(viewer)!;
+            var originalSelection = imageList.SelectedItem;
+            var categoryInput = (Button)AnnotationField(viewer, "categoryPicker");
+            viewer.UpdateLayout();
+            double categoryTop = categoryInput.TranslatePoint(new Point(), viewer).Y;
+            imageList.SelectedItem = imageList.Items.Cast<ImageThumbItem>().Single(item => !ReferenceEquals(item, originalSelection));
+            await WaitAsync(() => viewer.CurrentPath == annotatedImage.Path && panel.Model.History.Count == 1);
+            viewer.UpdateLayout();
+            if (Math.Abs(categoryInput.TranslatePoint(new Point(), viewer).Y - categoryTop) > 0.5)
+                throw new Exception("切换不同长度文件名和标注状态的图片时，表单位置应保持稳定");
+            imageList.SelectedItem = originalSelection;
+            await WaitAsync(() => viewer.CurrentPath == unannotatedImage.Path && panel.Model.History.Count == 0);
             SelectAnnotationOption(viewer, "categoryPicker", "测试归类");
             SelectAnnotationOption(viewer, "planPicker", "测试方案");
             FindButtonByContent(viewer, "提交标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -444,6 +454,30 @@ internal static partial class RemoteWindowChecks
             filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             if (allMarkedList.Items.Count != 2 || viewer.CurrentPath != unannotatedImage.Path)
                 throw new Exception("仅看已标注应保留所有已标注图片和当前预览");
+            var editPanel = FindDescendant<AnnotationPanel>(viewer)!;
+            var noteEditor = (TextBox)AnnotationField(viewer, "noteBox");
+            await WaitAsync(() => ((Button)AnnotationField(viewer, "categoryPicker")).IsEnabled
+                && ((Button)AnnotationField(viewer, "planPicker")).IsEnabled);
+            if (editPanel.Model.Category != "测试归类" || editPanel.Model.Plan != "测试方案"
+                || noteEditor.Text != "再次标注" || editPanel.Model.IsDirty)
+                throw new Exception("已标注图片应回填最近一条记录");
+            SelectAnnotationOption(viewer, "categoryPicker", "外观异常");
+            SelectAnnotationOption(viewer, "planPicker", "重新拍摄");
+            noteEditor.Text = "补充备注";
+            (FindButtonByContent(viewer, "修改标注") ?? throw new Exception("已标注图片应提供修改标注按钮"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !viewer.IsVisible && annotate.IsEnabled);
+            var modifiedHistory = (await endpoint.GetAnnotationHistoryAsync(entry.Path))
+                .Where(record => record.ImageName == unannotatedImage.Name).ToArray();
+            if (modifiedHistory is not [{ Note: "补充备注", CategoryName: "外观异常", PlanName: "重新拍摄",
+                    Operator: "测试员" }, { Note: "" }])
+                throw new Exception("修改应更新最近一条标注的归类、方案和备注，保留其他记录");
+            Click(browser, "AnnotateButton");
+            await WaitAsync(() => !browser.IsBusy && host.OwnedWindows.OfType<ImageViewer>().Any());
+            viewer = host.OwnedWindows.OfType<ImageViewer>().Single();
+            await WaitAsync(() => FindImage(viewer)?.Source is not null);
+            if (((TextBox)AnnotationField(viewer, "noteBox")).Text != "补充备注")
+                throw new Exception("重新打开应加载已保存的备注");
             if (FindButtonByContent(viewer, "撤销标注") is not { IsVisible: true } revoke)
                 throw new Exception("已标注图片应显示撤销按钮");
             revoke.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -550,9 +584,40 @@ internal static partial class RemoteWindowChecks
             if (!FindTextBlocks(overview).Any(text => text.IsVisible && text.Text == "2/2")
                 || FindTextBlock(overview, "1004") is not { IsVisible: true })
                 throw new Exception("总览应保留日期的展开状态并更新已标注计数");
-            if (FindButton(overview, "标注批次 1004")?.Content is not DockPanel completedBatch
+            var completedButton = FindButton(overview, "标注批次 1004");
+            if (completedButton?.Content is not DockPanel completedBatch
                 || !HasStatusMark(completedBatch, completed: true))
                 throw new Exception("提交后的卡片应显示实心圆内的对勾");
+            OpenContext(completedButton);
+            var copyBatch = completedButton.ContextMenu?.Items.OfType<MenuItem>().SingleOrDefault(item => Equals(item.Header, "复制文件夹"))
+                ?? throw new Exception("已标注批次卡片的右键菜单应提供复制文件夹");
+            var previousClipboard = Clipboard.GetDataObject();
+            try
+            {
+                copyBatch.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await WaitAsync(() => !browser.IsBusy);
+                if (Clipboard.GetDataObject()?.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths
+                    || Path.GetFileName(paths[0]) != "1004" || !File.Exists(Path.Combine(paths[0], "image.png"))
+                    || !overview.IsVisible || host.OwnedWindows.OfType<ImageViewer>().Any())
+                    throw new Exception("右键应复制点击的批次文件夹和图片，并留在 NG 总览");
+            }
+            finally
+            {
+                if (previousClipboard is null) Clipboard.Clear();
+                else Clipboard.SetDataObject(previousClipboard);
+            }
+            completedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !browser.IsBusy && host.OwnedWindows.OfType<ImageViewer>().Any());
+            viewer = host.OwnedWindows.OfType<ImageViewer>().Single();
+            await WaitAsync(() => FindImage(viewer)?.Source is not null);
+            FindButtonByContent(viewer, "撤销标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !viewer.IsVisible && overview.IsEnabled
+                && FindButton(overview, "标注批次 1004") is { } revertedBatch
+                && System.Windows.Automation.AutomationProperties.GetHelpText(revertedBatch) == "未标注");
+            CheckFilterCounts("2", "1", "1");
+            if (FindButton(overview, "标注批次 1001")?.Content is not DockPanel retainedBatch
+                || !HasStatusMark(retainedBatch, completed: true))
+                throw new Exception("撤销 1004 的最后一张标注后，其他批次应保持已标注");
             var showProgress = (Button?)browser.FindName("NgOverviewOpenButton") ?? throw new Exception("缺少 NG 标注进度入口");
             if (showProgress.IsVisible || FindTextBlocks(overview).Any(text => text.IsVisible && text.Text.Contains("NG 标注进度")))
                 throw new Exception("进度页应隐藏重复标题和工具栏入口");
@@ -649,7 +714,6 @@ internal static partial class RemoteWindowChecks
             (Button)AnnotationField(viewer, "planPicker"),
             FindButton(viewer, "新增异常归类")!,
             FindButton(viewer, "新增异常处理方案")!,
-            FindButton(viewer, "新增备注标签")!,
             operatorBox
         };
         note.Text = "第一行备注\n第二行备注";
@@ -657,14 +721,15 @@ internal static partial class RemoteWindowChecks
         var remarkAdd = FindButton(viewer, "新增备注标签")!;
         var planAdd = FindButton(viewer, "新增异常处理方案")!;
         var planInput = (Button)AnnotationField(viewer, "planPicker");
-        if (Math.Abs(operatorBox.ActualWidth - planInput.ActualWidth) > 0.5
-            || Math.Abs(operatorBox.ActualWidth - note.ActualWidth) > 0.5)
-            throw new Exception("操作人、备注与上方输入框的宽度应统一");
         var remarkPosition = remarkAdd.TranslatePoint(new Point(), viewer);
+        var notePosition = note.TranslatePoint(new Point(), viewer);
+        if (note.ActualWidth <= planInput.ActualWidth || Math.Abs(operatorBox.ActualWidth - note.ActualWidth) > 0.5
+            || operatorBox.TranslatePoint(new Point(), viewer).Y <= notePosition.Y)
+            throw new Exception("备注和底部操作人应占满表单宽度");
         if (Math.Abs(remarkAdd.ActualWidth - planAdd.ActualWidth) > 0.5
             || Math.Abs(remarkPosition.X - planAdd.TranslatePoint(new Point(), viewer).X) > 0.5
-            || Math.Abs(remarkPosition.Y - note.TranslatePoint(new Point(), viewer).Y) > 0.5)
-            throw new Exception("备注新增按钮应与上方同尺寸同列，并与备注框顶部对齐");
+            || remarkPosition.Y >= notePosition.Y)
+            throw new Exception("新增备注标签应放在备注工具栏，且与其他新增按钮等宽同列");
         if (singleLineFields.Any(field => Math.Abs(field.ActualHeight - operatorBox.ActualHeight) > 0.5
             || field.FocusVisualStyle is not null || field.BorderThickness != operatorBox.BorderThickness))
             throw new Exception("标注单行控件应等高，并采用无额外外框的焦点样式");
@@ -728,7 +793,7 @@ internal static partial class RemoteWindowChecks
         var panel = FindDescendant<AnnotationPanel>(viewer) ?? throw new Exception("缺少独立标注表单");
         if (name == "pickerPopup")
             return typeof(AnnotationPanel).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(panel)!;
-        if (name == "submitButton") return FindButtonByContent(panel, "提交标注") ?? FindButtonByContent(panel, "新增标注")!;
+        if (name == "submitButton") return FindButtonByContent(panel, "提交标注") ?? FindButtonByContent(panel, "修改标注")!;
         string label = name switch
         {
             "noteBox" => "备注", "operatorBox" => "操作人", "categoryPicker" => "异常归类",

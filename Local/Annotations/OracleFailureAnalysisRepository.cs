@@ -45,16 +45,32 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         }
         var items = new List<RemoteAnnotation>();
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            var (storedFolder, storedImage) = SplitFileDirectory(reader.IsDBNull(5) ? "" : reader.GetString(5));
-            items.Add(new RemoteAnnotation(
-                storedFolder,
-                equipmentNo, Text(reader, 7), date, Text(reader, 0),
-                Text(reader, 1), Text(reader, 2), Text(reader, 6), Text(reader, 3),
-                reader.IsDBNull(4) ? null : reader.GetDateTime(4), storedImage));
-        }
+        while (await reader.ReadAsync(ct)) items.Add(ReadAnnotation(reader, equipmentNo, date) with { AnnotationId = Text(reader, 8) });
         return items.ToArray();
+    }
+
+    public async IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        bool filterEquipment = equipmentFilter.Length > 0;
+        string sql = OracleAnnotationSql.SelectReport(await TableAsync(connection, ct), filterEquipment);
+        await using var command = Create(connection, sql);
+        command.Parameters.Add("pStart", OracleDbType.Date).Value = start;
+        command.Parameters.Add("pEnd", OracleDbType.Date).Value = endExclusive;
+        if (filterEquipment)
+            command.Parameters.Add("pEquipment", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = equipmentFilter;
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            yield return ReadAnnotation(reader, Text(reader, 8), reader.GetDateTime(9));
+    }
+
+    private static RemoteAnnotation ReadAnnotation(OracleDataReader reader, string? equipmentNo, DateTime date)
+    {
+        var (folder, image) = SplitFileDirectory(reader.IsDBNull(5) ? "" : reader.GetString(5));
+        return new(folder, equipmentNo, Text(reader, 7), date, Text(reader, 0),
+            Text(reader, 1), Text(reader, 2), Text(reader, 6), Text(reader, 3),
+            reader.IsDBNull(4) ? null : reader.GetDateTime(4), image);
     }
 
     public async Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipmentNo, DateTime start, DateTime end, CancellationToken ct)
@@ -104,7 +120,8 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         await using var command = Create(connection, sql);
         command.Transaction = transaction;
         // Oracle DATE 精确到秒，同一秒内新增的记录用带时间的 ID 决定读取顺序。
-        command.Parameters.Add("pId", OracleDbType.NVarchar2, 128).Value = Guid.CreateVersion7().ToString("N");
+        string annotationId = Guid.CreateVersion7().ToString("N");
+        command.Parameters.Add("pId", OracleDbType.NVarchar2, 128).Value = annotationId;
         command.Parameters.Add("pEqp", OracleDbType.NVarchar2, 32).Value = annotation.EquipmentNo ?? "";
         command.Parameters.Add("pEqpType", OracleDbType.NVarchar2, 32).Value = equipmentType;
         command.Parameters.Add("pDate", OracleDbType.Date).Value = annotation.AutoLineDate ?? DateTime.Today;
@@ -134,7 +151,60 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         }
         Log.Information("标注已写入数据库；设备 {EquipmentNo}，日期 {Date}，批次 {Batch}，归类 {Type}，方案 {Plan}",
             annotation.EquipmentNo, annotation.AutoLineDate?.ToString("yyyyMMdd"), annotation.BatchNumber, annotation.CategoryName, annotation.PlanName);
-        return annotation with { UpdatedAt = DateTime.Now, EquipmentType = equipmentType };
+        return annotation with { AnnotationId = annotationId, UpdatedAt = DateTime.Now, EquipmentType = equipmentType };
+    }
+
+    public Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct)
+        => UpdateAsync(original, changes, false, null, ct);
+
+    public async Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes,
+        bool requireNgResult, string? resultId, CancellationToken ct)
+    {
+        string id = original.AnnotationId ?? throw new IOException("标注记录缺少编号，请重新打开图片后再修改。");
+        var date = original.AutoLineDate!.Value;
+        await using var connection = await OpenAsync(ct);
+        string table = await TableAsync(connection, ct);
+        await using var transaction = (OracleTransaction)await connection.BeginTransactionAsync(ct);
+        // 与新增、撤销保持同样的加锁顺序。归类未变的修改无需访问 NG 结果表。
+        var target = original.CategoryName == changes.CategoryName ? null
+            : await FindWriteTargetAsync(connection, transaction, original.EquipmentNo!, date, original.BatchNumber!, requireNgResult, resultId, ct);
+        RemoteAnnotation current;
+        await using (var select = Create(connection, OracleAnnotationSql.LockAnnotationForUpdate(table)))
+        {
+            select.Transaction = transaction;
+            select.Parameters.Add("pEqp", OracleDbType.NVarchar2, 32).Value = original.EquipmentNo;
+            select.Parameters.Add("pDate", OracleDbType.Date).Value = date;
+            select.Parameters.Add("pBatch", OracleDbType.NVarchar2, 32).Value = original.BatchNumber;
+            select.Parameters.Add("pDir", OracleDbType.Varchar2, 3072).Value = original.FolderPath + "/" + original.ImageName;
+            select.Parameters.Add("pId", OracleDbType.NVarchar2, 128).Value = id;
+            await using var reader = await select.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) throw new IOException("标注已变化，请重新打开图片后再修改。");
+            current = ReadAnnotation(reader, original.EquipmentNo, date) with { AnnotationId = id };
+            if (!AnnotationStore.MatchesEditSnapshot(current, original))
+                throw new IOException("标注已被修改，请重新打开图片后再保存。");
+        }
+        await using var update = Create(connection, OracleAnnotationSql.UpdateAnnotation(table));
+        update.Transaction = transaction;
+        update.Parameters.Add("pType", OracleDbType.Varchar2, 3072).Value = changes.CategoryName;
+        update.Parameters.Add("pPlan", OracleDbType.Varchar2, 3072).Value = changes.PlanName;
+        update.Parameters.Add("pNote", OracleDbType.Varchar2, 3072).Value = string.IsNullOrEmpty(changes.Note) ? DBNull.Value : changes.Note;
+        update.Parameters.Add("pId", OracleDbType.NVarchar2, 128).Value = id;
+        if (await update.ExecuteNonQueryAsync(ct) != 1) throw new IOException("无法定位要修改的标注记录。");
+        if (target is not null)
+        {
+            var latest = await FindLatestBatchAnnotationAsync(connection, transaction, table, original.EquipmentNo!, date,
+                original.BatchNumber!, ct);
+            if (latest.Id == id)
+            {
+                if (changes.CategoryDictionaryId is { } dictionaryId)
+                    await UpdateSelectedResultAsync(connection, transaction, changes, target.Id, dictionaryId, ct);
+                else
+                    await UpdateResultAsync(connection, transaction, target, changes.CategoryName, ct);
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        await transaction.CommitAsync(CancellationToken.None);
+        return current with { CategoryName = changes.CategoryName, PlanName = changes.PlanName, Note = changes.Note };
     }
 
     public Task<int> DeleteImageAsync(string equipmentNo, DateTime date, string batch, string folderPath, string imageName, CancellationToken ct = default)
@@ -157,8 +227,10 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         int deleted = await command.ExecuteNonQueryAsync(ct);
         if (target is not null && deleted > 0)
         {
-            string? category = await FindLatestCategoryAsync(connection, transaction, table, equipmentNo, date, batch, ct);
-            await UpdateResultAsync(connection, transaction, target, category, ct);
+            var latest = await FindLatestBatchAnnotationAsync(connection, transaction, table, equipmentNo, date, batch, ct);
+            if (latest.Id is not null && string.IsNullOrEmpty(latest.Category))
+                throw new IOException("剩余标注缺少异常归类，无法同步 Parameter3。");
+            await UpdateResultAsync(connection, transaction, target, latest.Category, ct);
         }
         ct.ThrowIfCancellationRequested();
         await transaction.CommitAsync(CancellationToken.None);

@@ -326,6 +326,43 @@ public sealed class RemoteFileClient(string host, int port)
     }
     public async Task<RemoteAnnotation[]> ListAnnotationsAsync(string directory, CancellationToken ct = default)
         => (await CallAsync(new("annotation-list", directory), ct)).Annotations ?? [];
+    public async Task<RemoteAnnotation[]> GetAnnotationReportAsync(DateTime start, DateTime end, string equipmentFilter,
+        IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        var request = new RemoteRequest("annotation-report", Text: equipmentFilter, StartDate: start, EndDate: end,
+            Protocol: RemoteProtocol.Version);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var idleTimeout = TimeSpan.FromMinutes(2);
+        try
+        {
+            timeout.CancelAfter(idleTimeout);
+            using var socket = await Wire.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
+            var stream = socket.GetStream();
+            await Wire.WriteAsync(stream, request, timeout.Token).ConfigureAwait(false);
+            var rows = new List<RemoteAnnotation>();
+            while (true)
+            {
+                timeout.CancelAfter(idleTimeout);
+                var response = await Wire.ReadAsync<RemoteResponse>(stream, timeout.Token).ConfigureAwait(false);
+                if (!response.Ok && response.Error == "未知的文件管理命令")
+                    throw new IOException("当前服务端不支持直接查询标注报表，请更新服务端。");
+                Ensure(response);
+                if (response.Stage == "完成")
+                {
+                    if (response.Total != rows.Count) throw new IOException("服务端返回的标注报表条数不完整。");
+                    return rows.ToArray();
+                }
+                if (response.Annotations is not { Length: > 0 } batch) throw new IOException("服务端返回了无效的报表数据。");
+                rows.AddRange(batch);
+                progress?.Report(rows.Count);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException("等待服务端标注报表响应超时。");
+        }
+    }
+
     public async Task<RemoteAnnotationTarget?> GetAnnotationTargetAsync(string folderPath, CancellationToken ct = default)
     {
         try { return (await CallAsync(new("annotation-target", folderPath), ct)).AnnotationTarget; }
@@ -349,5 +386,24 @@ public sealed class RemoteFileClient(string host, int port)
     public async Task<int> DeleteImageAnnotationsAsync(string folderPath, string imageName, CancellationToken ct = default, string? ngResultId = null)
         => (await CallAsync(new("annotation-delete", folderPath, ImageName: imageName)
             { NgResultId = ngResultId, RequireNgResult = ngResultId is not null }, ct)).Total;
+    public async Task<RemoteAnnotation> UpdateAnnotationAsync(string folder, string image, RemoteAnnotation original,
+        RemoteAnnotation changes, CancellationToken ct = default, string? ngResultId = null)
+    {
+        try
+        {
+            var response = await CallAsync(new("annotation-update", folder, CategoryCode: changes.CategoryName,
+                PlanCode: changes.PlanName, Note: changes.Note, ImageName: image)
+            {
+                AnnotationId = original.AnnotationId, AnnotationTime = original.UpdatedAt, PreviousNote = original.Note,
+                PreviousCategory = original.CategoryName, PreviousPlan = original.PlanName,
+                NgResultId = ngResultId, RequireNgResult = ngResultId is not null, CategoryDictionaryId = changes.CategoryDictionaryId
+            }, ct);
+            return response.Annotation ?? throw new IOException("服务端未返回修改后的标注。");
+        }
+        catch (IOException ex) when (ex.Message == "未知的文件管理命令")
+        {
+            throw new IOException("当前服务端不支持修改标注，请更新服务端。", ex);
+        }
+    }
     private static void Ensure(RemoteResponse response) { if (!response.Ok) throw new IOException(response.Error ?? "远程操作失败"); }
 }

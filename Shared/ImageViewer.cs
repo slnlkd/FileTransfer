@@ -445,7 +445,13 @@ public sealed class ImageViewer : Window
                 SavedAnnotation = annotationPanel.Model.SavedAnnotation;
                 var owner = Owner;
                 Close();
-                Toast.Show(owner, kind == AnnotationWriteKind.Submit ? "标注已提交" : "该图片的标注已撤销", ToastKind.Success);
+                string message = kind switch
+                {
+                    AnnotationWriteKind.Edit => "标注已修改",
+                    AnnotationWriteKind.Revoke => "该图片的标注已撤销",
+                    _ => "标注已提交"
+                };
+                Toast.Show(owner, message, ToastKind.Success);
             };
             var annotationSide = annotationPanel;
             Grid.SetColumn(annotationSide, 3);
@@ -486,7 +492,7 @@ public sealed class ImageViewer : Window
         nextArrow.Click += async (_, _) => await MoveAsync(1);
         PreviewKeyDown += async (_, e) =>
         {
-            if (e.Key is not (Key.Left or Key.Right)) return;
+            if (e.Key is not (Key.Left or Key.Right) || e.OriginalSource is TextBoxBase) return;
             e.Handled = true;
             await MoveAsync(e.Key == Key.Left ? -1 : 1);
         };

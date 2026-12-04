@@ -22,11 +22,18 @@ internal static class OracleAnnotationSql
             "WHERE \"EquipmentNo\" = :equipmentNo AND \"AlignmentResult\" = :result " +
             "AND \"AlignmentStartTime\" >= :startUtc AND \"AlignmentStartTime\" < :endUtc AND \"Parameter2\" IS NOT NULL";
 
-    public static string SelectHistory(string table, string? batch) => "SELECT \"JOB_BATCH_NUMBER\",\"FAIL_TYPE\",\"FAIL_HANDLE_SOLUTION\",\"ANALYSIS_USER\",\"ANALYSIS_DATETIME\"," +
-            "\"FILE_DIRECTORY\",\"" + NoteColumn + "\",\"EQP_TYPE\" FROM " + table + " " +
+    private const string AnnotationFields = "\"JOB_BATCH_NUMBER\",\"FAIL_TYPE\",\"FAIL_HANDLE_SOLUTION\",\"ANALYSIS_USER\",\"ANALYSIS_DATETIME\"," +
+            "\"FILE_DIRECTORY\",\"" + NoteColumn + "\",\"EQP_TYPE\"";
+    private const string AnnotationOrder = " ORDER BY \"ANALYSIS_DATETIME\" DESC NULLS LAST, \"ID\" DESC";
+
+    public static string SelectHistory(string table, string? batch) => "SELECT " + AnnotationFields + ",\"ID\" FROM " + table + " " +
             "WHERE \"EQP_ID\" = :pEqp AND TRUNC(\"AUTOLINE_DATE\") = :pDate" +
-            (batch is null ? "" : " AND TRIM(\"JOB_BATCH_NUMBER\") = :pBatch") +
-            " ORDER BY \"ANALYSIS_DATETIME\" DESC NULLS LAST, \"ID\" DESC";
+            (batch is null ? "" : " AND TRIM(\"JOB_BATCH_NUMBER\") = :pBatch") + AnnotationOrder;
+
+    public static string SelectReport(string table, bool filterEquipment) => "SELECT " + AnnotationFields +
+            ",\"EQP_ID\",\"AUTOLINE_DATE\" FROM " + table +
+            " WHERE \"AUTOLINE_DATE\" >= :pStart AND \"AUTOLINE_DATE\" < :pEnd" +
+            (filterEquipment ? " AND INSTR(UPPER(\"EQP_ID\"), UPPER(:pEquipment)) > 0" : "") + AnnotationOrder;
 
     public static string SelectAnnotatedBatches(string table) => "SELECT DISTINCT TRUNC(\"AUTOLINE_DATE\"), \"JOB_BATCH_NUMBER\" FROM " + table +
             " WHERE \"EQP_ID\" = :pEqp AND \"AUTOLINE_DATE\" >= :pStart AND \"AUTOLINE_DATE\" < :pEnd AND \"JOB_BATCH_NUMBER\" IS NOT NULL";
@@ -36,9 +43,17 @@ internal static class OracleAnnotationSql
             "\"FAIL_TYPE\",\"FAIL_HANDLE_SOLUTION\",\"FILE_DIRECTORY\",\"" + NoteColumn + "\") " +
             "VALUES (:pId,:pEqp,:pEqpType,:pDate,:pBatch,:pUser,SYSDATE,:pType,:pPlan,:pDir,:pNote)";
 
-    public static string DeleteImageAnnotations(string table) => "DELETE FROM " + table +
+    private const string ImageRecordFilter =
             " WHERE \"EQP_ID\" = :pEqp AND TRUNC(\"AUTOLINE_DATE\") = :pDate AND TRIM(\"JOB_BATCH_NUMBER\") = :pBatch" +
             " AND LOWER(RTRIM(REPLACE(\"FILE_DIRECTORY\", CHR(92), '/'), '/')) = LOWER(:pDir)";
+
+    public static string DeleteImageAnnotations(string table) => "DELETE FROM " + table + ImageRecordFilter;
+
+    public static string LockAnnotationForUpdate(string table) =>
+        "SELECT " + AnnotationFields + " FROM " + table + ImageRecordFilter + " AND \"ID\" = :pId FOR UPDATE";
+
+    public static string UpdateAnnotation(string table) =>
+        "UPDATE " + table + " SET \"FAIL_TYPE\" = :pType, \"FAIL_HANDLE_SOLUTION\" = :pPlan, \"" + NoteColumn + "\" = :pNote WHERE \"ID\" = :pId";
 
     public const string SelectDictionary = "SELECT i.\"ItemCode\", d.\"ItemValue\", d.\"ItemName\", d.\"Id\" " +
             "FROM \"RCMDB\".\"RpaDataItems\" i JOIN \"RCMDB\".\"RpaDataItemDetails\" d ON d.\"ItemId\" = i.\"Id\" " +
@@ -73,7 +88,7 @@ internal static class OracleAnnotationSql
             """;
 
     public static string SelectRemainingCategory(string table) => $"""
-            SELECT "FAIL_TYPE" FROM {table}
+            SELECT "FAIL_TYPE", "ID" FROM {table}
             WHERE "EQP_ID" = :equipment AND TRUNC("AUTOLINE_DATE") = :batchDate AND TRIM("JOB_BATCH_NUMBER") = :batch
             ORDER BY "ANALYSIS_DATETIME" DESC NULLS LAST, "ID" DESC FETCH FIRST 1 ROW ONLY
             """;

@@ -75,6 +75,12 @@ internal static class BatchIdentityChecks
             ngResultId: target.ResultId, categoryDictionaryId: categoryId);
         check(linked.LastWrite == (true, "181_3") && linked.LastCategoryId == categoryId && linked.DictionaryReads == dictionaryReads,
             "携带两个 ID 时直接交给联动仓储且不重新加载整套字典");
+        await linkedClient.AddAnnotationDictionaryItemAsync(AnnotationDictionaryKind.Category, "已复核");
+        var editRecord = (await linkedClient.GetAnnotationHistoryAsync(linkedFolder)).Single(row => row.ImageName == "selected.png");
+        var edited = await linkedClient.UpdateAnnotationAsync(linkedFolder, "selected.png", editRecord,
+            editRecord with { CategoryName = "已复核", CategoryDictionaryId = categoryId }, ngResultId: target.ResultId);
+        check(linked.LastWrite == (true, "181_3") && linked.LastCategoryId == categoryId && edited.CategoryName == "已复核",
+            "修改归类时把原 NG 结果和新字典项的编号传给联动仓储");
 
         int historyCount = (await client.GetAnnotationHistoryAsync(datePath + "/3")).Length;
         foreach (var request in new[]
@@ -110,6 +116,8 @@ internal static class BatchIdentityChecks
         }
         public Task<RemoteAnnotation[]> ListAsync(string equipmentNo, DateTime date, CancellationToken ct, string? batch)
             => inner.ListAsync(equipmentNo, date, ct, batch);
+        public IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter,
+            CancellationToken ct) => inner.ReadReportAsync(start, endExclusive, equipmentFilter, ct);
         public Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipmentNo, DateTime start, DateTime end, CancellationToken ct)
             => inner.ListAnnotatedBatchesAsync(equipmentNo, start, end, ct);
         public Task<RemoteDictionary> GetDictionaryAsync(CancellationToken ct)
@@ -120,6 +128,14 @@ internal static class BatchIdentityChecks
         public Task<RemoteDictionary> AddDictionaryItemAsync(AnnotationDictionaryKind kind, string name, CancellationToken ct)
             => inner.AddDictionaryItemAsync(kind, name, ct);
         public Task<RemoteAnnotation> SaveAsync(RemoteAnnotation annotation, CancellationToken ct) => inner.SaveAsync(annotation, ct);
+        public Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct)
+            => inner.UpdateAsync(original, changes, ct);
+        public Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes, bool required, string? id, CancellationToken ct)
+        {
+            LastWrite = (required, id);
+            LastCategoryId = changes.CategoryDictionaryId;
+            return inner.UpdateAsync(original, changes, ct);
+        }
         public Task<int> DeleteImageAsync(string equipmentNo, DateTime date, string batch, string folderPath, string imageName, CancellationToken ct)
             => inner.DeleteImageAsync(equipmentNo, date, batch, folderPath, imageName, ct);
         public Task<RemoteAnnotation> SaveAsync(RemoteAnnotation annotation, bool required, string? id, CancellationToken ct)

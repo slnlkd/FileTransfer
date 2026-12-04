@@ -135,6 +135,7 @@ internal static class RemoteChecks
         int port = server.Port; await server.StopAsync(); server.Start(port);
         check((await client.CallAsync(new("list"))).Ok, "远程文件管理停止后可同端口重启");
         await AnnotationChecksAsync(testRoot, image, check);
+        await AnnotationReportChecksAsync(testRoot, check);
         await FolderChecksAsync(testRoot, check);
         await ProcessChecksAsync(root, client, testRoot, check);
         await ArchiveChecks.RunAsync(testRoot, check);
@@ -148,6 +149,11 @@ internal static class RemoteChecks
         Directory.CreateDirectory(Path.Combine(root, "A6-DPQG-012", "20261118", "10"));
         await File.WriteAllBytesAsync(Path.Combine(folder, "a.png"), image);
         await File.WriteAllTextAsync(Path.Combine(folder, "b.txt"), "非图片");
+        const string legacyFolder = "A6-DPQG-012/20261117/legacy";
+        Directory.CreateDirectory(Path.Combine(root, legacyFolder));
+        var legacy = new RemoteAnnotation(legacyFolder, "A6-DPQG-012", AutoLineDate: new(2026, 11, 17), BatchNumber: "legacy",
+            CategoryName: "外观异常", PlanName: "重新拍摄", Note: "旧数据", Operator: "旧操作人",
+            UpdatedAt: new(2026, 11, 20), ImageName: "legacy.png");
         string repositoryPath = Path.Combine(testRoot, "annotations.json");
         await File.WriteAllTextAsync(repositoryPath, JsonSerializer.Serialize(new
         {
@@ -156,7 +162,7 @@ internal static class RemoteChecks
                 categories = new[] { new { code = "外观异常", name = "外观异常" }, new { code = "尺寸超差", name = "尺寸超差" } },
                 plans = new[] { new { code = "重新拍摄", name = "重新拍摄" }, new { code = "人工复检", name = "人工复检" } }
             },
-            annotations = Array.Empty<object>()
+            annotations = new[] { legacy, legacy with { Note = "早期历史", UpdatedAt = new DateTime(2026, 11, 19) } }
         }));
         var repository = new JsonAnnotationRepository(repositoryPath);
         await using var server = new RemoteFileService(root, repository); server.Start(0);
@@ -164,6 +170,12 @@ internal static class RemoteChecks
 
         var dictionary = await client.GetAnnotationDictionaryAsync();
         check(dictionary.Categories.Length == 2 && dictionary.Plans.Length == 2, "读取标注字典");
+        var legacyHistory = await client.GetAnnotationHistoryAsync(legacyFolder);
+        var updatedLegacy = await client.UpdateAnnotationAsync(legacyFolder, "legacy.png", legacyHistory[0],
+            legacyHistory[0] with { Note = "旧数据已补充" });
+        check(updatedLegacy.AnnotationId is not null && legacyHistory[0].AnnotationId is null
+            && (await client.GetAnnotationHistoryAsync(legacyFolder)) is [{ Note: "旧数据已补充" }, { Note: "早期历史" }],
+            "旧 JSON 的无编号标注可原地修改，保留较早的历史");
 
         var saved = await client.SaveAnnotationAsync("A6-DPQG-012/20261118/9", "外观异常", "重新拍摄", "第一版", "李明", "a.png");
         check(saved.CategoryName == "外观异常" && saved.PlanName == "重新拍摄" && saved.Operator == "李明"
@@ -184,6 +196,22 @@ internal static class RemoteChecks
             "重复提交保留同图历史，不同图片各自新增");
         var history = await client.GetAnnotationHistoryAsync("A6-DPQG-012/20261118/9");
         check(history.SequenceEqual(listed), "读取批次内所有图片的标注历史");
+        var editable = history.First(record => record.ImageName == "a.png");
+        var changes = editable with { CategoryName = "外观异常", PlanName = "重新拍摄", Note = "补充备注" };
+        var edited = await client.UpdateAnnotationAsync(editable.FolderPath, "a.png", editable, changes);
+        var afterEdit = await client.GetAnnotationHistoryAsync(editable.FolderPath);
+        check(edited == changes && afterEdit.Length == history.Length
+            && afterEdit.Where(record => record.ImageName == "a.png").Select(record => record.Note).SequenceEqual(new[] { "补充备注", "第一版" }),
+            "标注原地保存归类、方案和备注，保留操作人、分析日期和历史条数");
+        await ExpectRejected(() => client.UpdateAnnotationAsync(editable.FolderPath, "a.png", editable, changes with { Note = "过期备注" }),
+            check, "旧标注快照不能覆盖另一位用户已保存的修改");
+        await ExpectRejected(() => client.UpdateAnnotationAsync(editable.FolderPath, "b.png", edited, changes),
+            check, "修改标注需要匹配记录所属图片");
+        await ExpectRejected(() => client.UpdateAnnotationAsync(editable.FolderPath, "a.png", edited, changes with { CategoryName = "未知归类" }),
+            check, "修改标注拒绝字典外的异常归类");
+        var cleared = await client.UpdateAnnotationAsync(editable.FolderPath, "a.png", edited, edited with { Note = "" });
+        check(cleared.Note == "" && (await client.GetAnnotationHistoryAsync(editable.FolderPath)).Length == 3,
+            "允许清空备注并保留原记录");
 
         await ExpectRejected(() => client.SaveAnnotationAsync("A6-DPQG-012/20261118/10", "外观异常", "重新拍摄", null, "李明", "../x.png"), check, "图片名包含路径分隔符拒绝标注");
         await ExpectRejected(() => client.SaveAnnotationAsync("A6-DPQG-012/20261118/10", "外观异常", "重新拍摄", null, " "), check, "操作人为空拒绝标注");
@@ -298,6 +326,43 @@ internal static class RemoteChecks
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (!done()) await Task.Delay(30, timeout.Token);
     }
+    private static async Task AnnotationReportChecksAsync(string testRoot, Action<bool, string> check)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(testRoot, "report-empty-root")).FullName;
+        string path = Path.Combine(testRoot, "report-data.json");
+        var start = new DateTime(2026, 12, 1);
+        var end = start.AddDays(1);
+        var row = new RemoteAnnotation("archived/20261201/181_1", "A6-DPQG-012", "616", start.AddHours(10), "181_1",
+            "外观异常", "复核", Operator: "测试员", ImageName: "same.png");
+        RemoteAnnotation[] annotations =
+        [
+            .. Enumerable.Range(1, 129).Select(value => row with { UpdatedAt = end.AddMinutes(value), Note = value.ToString() }),
+            row with { EquipmentNo = "A6-DPQG-055", AutoLineDate = end.AddHours(23), UpdatedAt = end.AddDays(1), Note = "结束日期" },
+            row with { AutoLineDate = start.AddSeconds(-1), Note = "范围之前" },
+            row with { AutoLineDate = end.AddDays(1), Note = "范围之后" }
+        ];
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { annotations }));
+        await using var service = new RemoteFileService(root, new JsonAnnotationRepository(path));
+        service.Start(0);
+        var client = new RemoteFileClient("127.0.0.1", service.Port);
+        var progress = new ReportProgress();
+        var all = await client.GetAnnotationReportAsync(start, end, "", progress);
+        check(all.Length == 130 && all[0].Note == "结束日期" && all[^1].Note == "1"
+            && progress.Received.SequenceEqual(new[] { 128, 130 }),
+            "报表按对线日期读取已归档的多机台记录，完整接收多批次响应并按分析时间倒序");
+        var filtered = await client.GetAnnotationReportAsync(start, end, "dpqg-012");
+        check(filtered.Length == 129 && filtered.All(record => record.EquipmentNo == "A6-DPQG-012"),
+            "报表设备编号支持不区分大小写的部分匹配，保留重复图片的独立标注");
+        await ExpectRejected(() => client.GetAnnotationReportAsync(start, start.AddDays(31), ""), check,
+            "服务端拒绝超过 31 天的报表查询");
+    }
+
+    private sealed class ReportProgress : IProgress<int>
+    {
+        public List<int> Received { get; } = [];
+        public void Report(int value) => Received.Add(value);
+    }
+
     private static async Task FolderChecksAsync(string testRoot, Action<bool, string> check)
     {
         string folder = Path.Combine(testRoot, "shared-folder");

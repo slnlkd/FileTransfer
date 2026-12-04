@@ -1,0 +1,104 @@
+name: 内网发版与 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      client_version:
+        description: 客户端版本号，例如 2.1.1
+        required: true
+        type: string
+      notes:
+        description: 客户端更新说明
+        required: true
+        type: string
+      include_server:
+        description: 同时生成服务端部署包
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: 检查发版输入
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CLIENT_VERSION: ${{ inputs.client_version }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          if ($env:CLIENT_VERSION -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') {
+            throw '请输入三段数字版本号，例如 2.1.1。'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_NOTES)) { throw '请输入更新说明。' }
+
+      - name: Release 构建
+        run: dotnet build .\FileTransfer.sln -c Release -v quiet
+
+      - name: 冒烟测试
+        if: github.event_name == 'workflow_dispatch'
+        run: dotnet run --project .\Transfer.SmokeTests -c Release --no-build
+
+      - name: 完整 WPF 窗口回归
+        if: github.event_name == 'workflow_dispatch'
+        run: dotnet run --project .\Transfer.WindowTests -c Release --no-build
+
+      - name: 打包客户端更新
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CLIENT_VERSION: ${{ inputs.client_version }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: .\Local\publish-update.ps1 -Version $env:CLIENT_VERSION -Notes $env:RELEASE_NOTES
+
+      - name: 打包服务端
+        if: github.event_name == 'workflow_dispatch' && inputs.include_server
+        run: |
+          $project = '.\RemoteFiles.Server\RemoteFiles.Server.csproj'
+          $publish = '.\artifacts\publish\internal-server'
+          dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $publish
+          if ($LASTEXITCODE -ne 0) { throw '服务端发布失败。' }
+          if (-not (Test-Path -LiteralPath "$publish\Oracle.ManagedDataAccess.dll") -or
+              -not (Test-Path -LiteralPath "$publish\FileTransfer.Server.exe") -or
+              (Test-Path -LiteralPath "$publish\ngfilter.json")) {
+            throw '服务端发布目录的程序、Oracle 驱动或配置文件不符合预期。'
+          }
+          $assembly = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path "$publish\FileTransfer.Server.dll").ProviderPath)
+          $version = $assembly.Version.ToString(3)
+          Copy-Item -LiteralPath '.\Local\NgFilter\ngfilter.example.json', '.\Local\NG部署说明.md' -Destination $publish
+          $output = '.\artifacts\internal-server'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          Compress-Archive -Path "$publish\*" -DestinationPath "$output\FileTransfer.Server-$version-win-x64.zip"
+
+      - name: 上传客户端更新产物
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FileTransfer.Client-${{ inputs.client_version }}-update
+          path: artifacts/updates/${{ inputs.client_version }}/
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: 上传服务端部署产物
+        if: github.event_name == 'workflow_dispatch' && inputs.include_server
+        uses: actions/upload-artifact@v4
+        with:
+          name: FileTransfer.Server-win-x64
+          path: artifacts/internal-server/*.zip
+          if-no-files-found: error
+          compression-level: 0

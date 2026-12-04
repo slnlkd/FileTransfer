@@ -4,7 +4,7 @@ using Transfer.Core.Remote;
 
 namespace RemoteFiles.Desktop;
 
-public enum AnnotationWriteKind { Submit, Revoke }
+public enum AnnotationWriteKind { Submit, Revoke, Edit }
 
 /// <summary>每个标注窗口独立的表单与异步状态。所有调用由宿主 UI 上下文串行发起。</summary>
 public sealed class AnnotationViewModel(
@@ -23,13 +23,14 @@ public sealed class AnnotationViewModel(
     public string ImageName { get; private set; } = "";
     public string BatchSummary => context.BatchSummary;
     public IReadOnlyList<RemoteAnnotation> History { get; private set; } = [];
+    public bool IsEditing => History.Count > 0;
     public string? HistoryReadError => context.HistoryReadError;
     public string? TargetError => context.Target?.Error;
     public RemoteDictionary Dictionary { get; private set; } = new([], []);
     public string Category { get => category; set => SetCategory(value, null); }
     public string Plan { get => plan; set => ChangeDraft(ref plan, value); }
     public string Note { get => note; set => ChangeDraft(ref note, value); }
-    public string Operator { get => operatorText; set => ChangeDraft(ref operatorText, value); }
+    public string Operator { get => operatorText; set { if (!IsEditing) ChangeDraft(ref operatorText, value); } }
     public string Error { get => error; private set { error = value; Changed(); } }
     public string? ErrorField { get; private set; }
     public bool IsDirty { get => isDirty; private set { isDirty = value; Changed(); } }
@@ -46,9 +47,12 @@ public sealed class AnnotationViewModel(
         imageVersion++;
         ImageName = imageName;
         History = context.GetImageHistory(imageName);
-        category = plan = note = "";
+        var latest = History.FirstOrDefault();
+        category = latest?.CategoryName ?? "";
+        plan = latest?.PlanName ?? "";
+        note = latest?.Note ?? "";
         categoryDictionaryId = null;
-        operatorText = defaultOperator;
+        operatorText = latest is null ? defaultOperator : latest.Operator ?? "";
         ClearError();
         IsDirty = false;
         foreach (string property in new[] { nameof(ImageName), nameof(History), nameof(Category), nameof(Plan), nameof(Note), nameof(Operator) })
@@ -61,7 +65,7 @@ public sealed class AnnotationViewModel(
     private void SetCategory(string name, string? id)
     {
         if (disposed) return;
-        if (category == name && categoryDictionaryId != id) IsDirty = true;
+        if (!IsEditing && category == name && categoryDictionaryId != id) IsDirty = true;
         categoryDictionaryId = id;
         ChangeDraft(ref category, name, nameof(Category));
     }
@@ -71,7 +75,8 @@ public sealed class AnnotationViewModel(
     {
         if (disposed || field == value) return;
         field = value;
-        IsDirty = true;
+        IsDirty = !IsEditing || Category != (History[0].CategoryName ?? "") || Plan != (History[0].PlanName ?? "")
+            || Note != (History[0].Note ?? "");
         ClearError();
         Changed(property);
     }
@@ -152,26 +157,40 @@ public sealed class AnnotationViewModel(
     public Task<bool> SubmitAsync()
     {
         if (disposed || IsBusy) return Task.FromResult(false);
-        if (TargetError is { } targetError) return Task.FromResult(Invalid(targetError));
+        if (TargetError is { } targetError && (!IsEditing || Category.Trim() != (History[0].CategoryName ?? "").Trim()))
+            return Task.FromResult(Invalid(targetError));
         ClearError();
         if (ImageName.Length == 0) return Task.FromResult(Invalid("请选择图片"));
         if (string.IsNullOrWhiteSpace(Category)) return Task.FromResult(Invalid("请选择异常归类", nameof(Category)));
         if (string.IsNullOrWhiteSpace(Plan)) return Task.FromResult(Invalid("请选择异常处理方案", nameof(Plan)));
-        if (string.IsNullOrWhiteSpace(Operator)) return Task.FromResult(Invalid("请填写操作人", nameof(Operator)));
-        if (Operator.Trim().Length > AnnotationStore.OperatorLimit)
-            return Task.FromResult(Invalid($"操作人不能超过 {AnnotationStore.OperatorLimit} 个字符", nameof(Operator)));
+        if (!IsEditing)
+        {
+            if (string.IsNullOrWhiteSpace(Operator)) return Task.FromResult(Invalid("请填写操作人", nameof(Operator)));
+            if (Operator.Trim().Length > AnnotationStore.OperatorLimit)
+                return Task.FromResult(Invalid($"操作人不能超过 {AnnotationStore.OperatorLimit} 个字符", nameof(Operator)));
+        }
         if (Note.Length > AnnotationStore.NoteLimit)
             return Task.FromResult(Invalid($"备注不能超过 {AnnotationStore.NoteLimit} 个字符", nameof(Note)));
         if (Category.Trim().Length > AnnotationStore.NameLimit || Plan.Trim().Length > AnnotationStore.NameLimit)
             return Task.FromResult(Invalid($"取值不能超过 {AnnotationStore.NameLimit} 个字符"));
         var record = new RemoteAnnotation(context.FolderPath, CategoryName: Category.Trim(), PlanName: Plan.Trim(),
             Note: Note, Operator: Operator.Trim(), ImageName: ImageName) { CategoryDictionaryId = categoryDictionaryId };
+        if (IsEditing)
+        {
+            if (!IsDirty) return Task.FromResult(false);
+            var original = History[0];
+            return WriteAsync(AnnotationWriteKind.Edit, async ct =>
+            {
+                SavedAnnotation = await client.UpdateAsync(context.FolderPath, record.ImageName!, original, record, ct);
+            });
+        }
         return WriteAsync(AnnotationWriteKind.Submit, async ct =>
         {
             SavedAnnotation = await client.SaveAsync(record, ct);
             if (!disposed && !ct.IsCancellationRequested) saveOperator?.Invoke(record.Operator!);
         });
     }
+
 
     public Task<bool> RevokeAsync()
     {

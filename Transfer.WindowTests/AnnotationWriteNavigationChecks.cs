@@ -78,18 +78,27 @@ internal static partial class RemoteWindowChecks
     private sealed class GatedAnnotationRepository(IAnnotationRepository inner) : IAnnotationRepository
     {
         public TaskCompletionSource? DictionaryRelease { get; init; }
+        public Func<CancellationToken, Task>? BeforeReportAsync { get; set; }
         public int DictionaryReads;
         public TaskCompletionSource Started { get; private set; } = new();
         public TaskCompletionSource Release { get; private set; } = new();
         public void Reset() { Started = new(); Release = new(); }
         public Task<RemoteAnnotation[]> ListAsync(string equipment, DateTime date, CancellationToken ct = default, string? batch = null) =>
             inner.ListAsync(equipment, date, ct, batch);
+        public async IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            if (BeforeReportAsync is { } beforeReport) await beforeReport(ct);
+            await foreach (var row in inner.ReadReportAsync(start, endExclusive, equipmentFilter, ct)) yield return row;
+        }
         public Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipment, DateTime start, DateTime end, CancellationToken ct) =>
             inner.ListAnnotatedBatchesAsync(equipment, start, end, ct);
         public async Task<RemoteAnnotation> SaveAsync(RemoteAnnotation record, CancellationToken ct = default)
         {
             Started.TrySetResult(); await Release.Task.WaitAsync(ct); return await inner.SaveAsync(record, ct);
         }
+        public Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct)
+            => inner.UpdateAsync(original, changes, ct);
         public async Task<int> DeleteImageAsync(string equipment, DateTime date, string batch, string path, string image, CancellationToken ct = default)
         {
             Started.TrySetResult(); await Release.Task.WaitAsync(ct); return await inner.DeleteImageAsync(equipment, date, batch, path, image, ct);

@@ -9,6 +9,7 @@ public interface IAnnotationClient
     Task<RemoteDictionary> AddDictionaryItemAsync(AnnotationDictionaryKind kind, string name, CancellationToken ct);
     Task<RemoteAnnotation[]> GetHistoryAsync(string folder, CancellationToken ct);
     Task<RemoteAnnotation> SaveAsync(RemoteAnnotation record, CancellationToken ct);
+    Task<RemoteAnnotation> UpdateAsync(string folder, string image, RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct);
     Task<int> DeleteImageAsync(string folder, string imageName, CancellationToken ct);
 }
 
@@ -29,4 +30,6 @@ public sealed class RemoteAnnotationClient(RemoteFileClient client, string? ngRe
             record.Note, record.Operator ?? "", record.ImageName ?? "", ct, ngResultId, record.CategoryDictionaryId);
     public Task<int> DeleteImageAsync(string folder, string imageName, CancellationToken ct) =>
         client.DeleteImageAnnotationsAsync(folder, imageName, ct, ngResultId);
+    public Task<RemoteAnnotation> UpdateAsync(string folder, string image, RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct) =>
+        client.UpdateAnnotationAsync(folder, image, original, changes, ct, ngResultId);
 }

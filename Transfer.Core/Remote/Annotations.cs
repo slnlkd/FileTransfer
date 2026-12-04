@@ -24,8 +24,11 @@ public interface IAnnotationRepository
 {
     // 按标注时间从新到旧返回；batch 为空时返回整天的记录。
     Task<RemoteAnnotation[]> ListAsync(string equipmentNo, DateTime date, CancellationToken ct = default, string? batch = null);
+    IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter,
+        CancellationToken ct);
     Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipmentNo, DateTime start, DateTime end, CancellationToken ct);
     Task<RemoteAnnotation> SaveAsync(RemoteAnnotation annotation, CancellationToken ct = default);
+    Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct);
     Task<int> DeleteImageAsync(string equipmentNo, DateTime date, string batch, string folderPath, string imageName, CancellationToken ct = default);
     Task<RemoteDictionary> GetDictionaryAsync(CancellationToken ct = default);
     Task<RemoteDictionary> AddDictionaryItemAsync(AnnotationDictionaryKind kind, string name, CancellationToken ct = default);
@@ -35,6 +38,8 @@ public interface INgAnnotationRepository
 {
     Task<string?> FindResultIdAsync(string equipmentNo, DateTime date, string batch, CancellationToken ct);
     Task<RemoteAnnotation> SaveAsync(RemoteAnnotation annotation, bool requireNgResult, string? resultId, CancellationToken ct);
+    Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes,
+        bool requireNgResult, string? resultId, CancellationToken ct);
     Task<int> DeleteImageAsync(string equipmentNo, DateTime date, string batch, string folderPath, string imageName,
         bool requireNgResult, string? resultId, CancellationToken ct);
 }
@@ -158,6 +163,19 @@ public sealed class AnnotationStore(RemoteFileStore store, IAnnotationRepository
         return repository.ListAsync(key.Equipment, key.Date, ct);
     }
 
+    public IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime? startDate, DateTime? endDate, string? equipment,
+        CancellationToken ct)
+    {
+        if (startDate is null || endDate is null || endDate.Value.Date < startDate.Value.Date
+            || (endDate.Value.Date - startDate.Value.Date).TotalDays >= 31 || endDate.Value.Date == DateTime.MaxValue.Date)
+            throw new IOException("请选择有效的对线日期，范围最多 31 天。");
+        string filter = (equipment ?? "").Trim();
+        if (filter.Length > NameLimit) throw new IOException($"设备编号筛选不能超过 {NameLimit} 个字符。");
+        var start = DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Unspecified);
+        var endExclusive = DateTime.SpecifyKind(endDate.Value.Date.AddDays(1), DateTimeKind.Unspecified);
+        return repository.ReadReportAsync(start, endExclusive, filter, ct);
+    }
+
     public async Task<RemoteAnnotation> SaveAsync(RemoteRequest request, CancellationToken ct = default)
     {
         var linked = GetWriteRepository(request.RequireNgResult, request.NgResultId);
@@ -205,6 +223,47 @@ public sealed class AnnotationStore(RemoteFileStore store, IAnnotationRepository
             ? linked.DeleteImageAsync(key.Equipment, key.Date, key.Batch, key.Normalized, imageName, requireNgResult, resultId, ct)
             : repository.DeleteImageAsync(key.Equipment, key.Date, key.Batch, key.Normalized, imageName, ct);
     }
+
+    public async Task<RemoteAnnotation> UpdateAsync(RemoteRequest request, CancellationToken ct)
+    {
+        string image = (request.ImageName ?? "").Trim();
+        if (image.Length == 0) throw new IOException("修改标注必须指定图片");
+        ValidateImageName(image);
+        string category = (request.CategoryCode ?? "").Trim();
+        string plan = (request.PlanCode ?? "").Trim();
+        string note = (request.Note ?? "").Trim();
+        if (category.Length == 0) throw new IOException("请选择异常归类");
+        if (plan.Length == 0) throw new IOException("请选择异常处理方案");
+        if (category.Length > NameLimit || plan.Length > NameLimit) throw new IOException($"取值不能超过 {NameLimit} 个字符");
+        if (note.Length > NoteLimit) throw new IOException($"备注不能超过 {NoteLimit} 个字符");
+        if (request.AnnotationId is { Length: 0 or > 128 }) throw new IOException("标注编号无效");
+        var key = ParseFolder(request.Path);
+        var original = new RemoteAnnotation(key.Normalized, key.Equipment, key.EquipmentType, key.Date, key.Batch,
+            CategoryName: (request.PreviousCategory ?? "").Trim(), PlanName: (request.PreviousPlan ?? "").Trim(),
+            Note: (request.PreviousNote ?? "").Trim(), UpdatedAt: request.AnnotationTime, ImageName: image)
+            { AnnotationId = request.AnnotationId };
+        bool categoryChanged = original.CategoryName != category;
+        bool planChanged = original.PlanName != plan;
+        if (categoryChanged || planChanged)
+        {
+            var words = await DictionaryAsync(ct);
+            if (categoryChanged && words.Categories.Length > 0
+                && words.Categories.All(item => !string.Equals(item.Name, category, StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("异常归类不在字典中：" + category);
+            if (planChanged && words.Plans.Length > 0
+                && words.Plans.All(item => !string.Equals(item.Name, plan, StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("异常处理方案不在字典中：" + plan);
+        }
+        var changes = original with { CategoryName = category, PlanName = plan, Note = note, CategoryDictionaryId = request.CategoryDictionaryId };
+        var linked = GetWriteRepository(categoryChanged && request.RequireNgResult, categoryChanged ? request.NgResultId : null);
+        return linked is not null
+            ? await linked.UpdateAsync(original, changes, request.RequireNgResult, request.NgResultId, ct)
+            : await repository.UpdateAsync(original, changes, ct);
+    }
+
+    public static bool MatchesEditSnapshot(RemoteAnnotation current, RemoteAnnotation original) =>
+        (current.CategoryName ?? "").Trim() == original.CategoryName
+        && (current.PlanName ?? "").Trim() == original.PlanName && (current.Note ?? "").Trim() == original.Note;
 
     private INgAnnotationRepository? GetWriteRepository(bool requireNgResult, string? resultId)
     {
@@ -300,6 +359,21 @@ public sealed class JsonAnnotationRepository : IAnnotationRepository
             .ToArray();
     }
 
+    public async IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var document = await ReadAsync(ct);
+        var rows = document.Annotations.AsEnumerable().Reverse()
+            .Where(row => row.AutoLineDate >= start && row.AutoLineDate < endExclusive
+                && (equipmentFilter.Length == 0 || row.EquipmentNo?.Contains(equipmentFilter, StringComparison.OrdinalIgnoreCase) == true))
+            .OrderByDescending(row => row.UpdatedAt);
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            yield return row;
+        }
+    }
+
     public async Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipmentNo, DateTime start, DateTime end, CancellationToken ct)
     {
         var document = await ReadAsync(ct);
@@ -314,8 +388,47 @@ public sealed class JsonAnnotationRepository : IAnnotationRepository
         try
         {
             var document = await ReadAsync(ct);
+            annotation = annotation with { AnnotationId = Guid.NewGuid().ToString("N") };
             await WriteAsync(new Document(document.Dictionary, [.. document.Annotations, annotation]), ct);
             return annotation;
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<RemoteAnnotation> UpdateAsync(RemoteAnnotation original, RemoteAnnotation changes, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var document = await ReadAsync(ct);
+            var records = document.Annotations;
+            int index = -1;
+            for (int i = records.Length - 1; i >= 0; i--)
+            {
+                var record = records[i];
+                if (!IsImageRecord(record, original.EquipmentNo!, original.AutoLineDate!.Value, original.BatchNumber!,
+                    original.FolderPath, original.ImageName!)) continue;
+                if (original.AnnotationId is { } id)
+                {
+                    if (record.AnnotationId != id) continue;
+                    index = i;
+                    break;
+                }
+                // 旧 JSON 没有记录编号，沿用历史列表的顺序，锁定当时显示的最新一条。
+                if (index < 0 || Nullable.Compare(record.UpdatedAt, records[index].UpdatedAt) > 0) index = i;
+            }
+            if (index < 0 || records[index].AnnotationId != original.AnnotationId
+                || (original.AnnotationId is null && records[index].UpdatedAt != original.UpdatedAt)
+                || !AnnotationStore.MatchesEditSnapshot(records[index], original))
+                throw new IOException("标注已变化，请重新打开图片后再修改。");
+            var updated = records[index] with
+            {
+                CategoryName = changes.CategoryName, PlanName = changes.PlanName, Note = changes.Note,
+                AnnotationId = records[index].AnnotationId ?? Guid.NewGuid().ToString("N")
+            };
+            records[index] = updated;
+            await WriteAsync(document, ct);
+            return updated;
         }
         finally { gate.Release(); }
     }
@@ -360,18 +473,21 @@ public sealed class JsonAnnotationRepository : IAnnotationRepository
         try
         {
             var document = await ReadAsync(ct);
-            var remaining = Array.FindAll(document.Annotations, item => !(
-                string.Equals(item.EquipmentNo, equipmentNo, StringComparison.OrdinalIgnoreCase)
-                && item.AutoLineDate?.Date == date.Date
-                && BatchNames.Normalize(item.BatchNumber).Equals(BatchNames.Normalize(batch), StringComparison.OrdinalIgnoreCase)
-                && string.Equals(item.ImageName, imageName, StringComparison.OrdinalIgnoreCase)
-                && AnnotationStore.SameFolder(item.FolderPath, folderPath)));
+            var remaining = Array.FindAll(document.Annotations, item => !IsImageRecord(item, equipmentNo, date, batch, folderPath, imageName));
             int removed = document.Annotations.Length - remaining.Length;
             if (removed > 0) await WriteAsync(document with { Annotations = remaining }, ct);
             return removed;
         }
         finally { gate.Release(); }
     }
+
+    private static bool IsImageRecord(RemoteAnnotation item, string equipmentNo, DateTime date, string batch,
+        string folderPath, string imageName) =>
+        string.Equals(item.EquipmentNo, equipmentNo, StringComparison.OrdinalIgnoreCase)
+        && item.AutoLineDate?.Date == date.Date
+        && BatchNames.Normalize(item.BatchNumber).Equals(BatchNames.Normalize(batch), StringComparison.OrdinalIgnoreCase)
+        && string.Equals(item.ImageName, imageName, StringComparison.OrdinalIgnoreCase)
+        && AnnotationStore.SameFolder(item.FolderPath, folderPath);
 
     private async Task<Document> ReadAsync(CancellationToken ct)
     {
