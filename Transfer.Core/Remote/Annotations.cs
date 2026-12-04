@@ -44,6 +44,11 @@ public interface INgAnnotationRepository
         bool requireNgResult, string? resultId, CancellationToken ct);
 }
 
+public interface IAnnotationStatisticsRepository
+{
+    Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime date, CancellationToken ct);
+}
+
 /// <summary>
 /// 标注读写入口。每次提交追加一张图片的标注记录：
 /// 支持 机台/yyyyMMdd/批次 和 DS616/机台/SaveImages/yyyyMMdd/批次，
@@ -52,6 +57,15 @@ public interface INgAnnotationRepository
 /// </summary>
 public sealed class AnnotationStore(RemoteFileStore store, IAnnotationRepository repository)
 {
+    public Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime? date, CancellationToken ct)
+    {
+        if (date is null || date.Value.Date == DateTime.MaxValue.Date)
+            throw new IOException("请选择有效的统计日期。");
+        if (repository is not IAnnotationStatisticsRepository statistics)
+            throw new IOException("当前服务端未配置 Oracle NG 统计。");
+        return statistics.ReadStatisticsAsync(DateTime.SpecifyKind(date.Value.Date, DateTimeKind.Unspecified), ct);
+    }
+
     public async Task<RemoteAnnotationTarget?> GetTargetAsync(string folderPath, CancellationToken ct)
     {
         if (repository is not INgAnnotationRepository linked) return null;

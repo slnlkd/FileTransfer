@@ -38,7 +38,11 @@ internal static partial class RemoteWindowChecks
         await repository.SaveAsync(new($"DS616/A6-DPQG-102/SaveImages/{previous}/181_9", "A6-DPQG-102", "DS616",
             previousDay, "181_9", "历史分类", "复核", "目录已归档", "测试员甲", later.AddDays(-1).AddMinutes(-1)));
 
-        var gated = new GatedAnnotationRepository(repository);
+        var gated = new GatedAnnotationRepository(repository)
+        {
+            Statistics = date => date == previousDay ? [new("616", 1, 3), new("AR7000", 7, 0)]
+                : date == today ? [new("616", 2, 4), new("9100", 0, 5)] : []
+        };
         await using var service = new RemoteFileService(root, gated);
         service.Start(0);
         var client = new ClientWindow(Path.Combine(temp, "annotation-report-client.json"));
@@ -60,11 +64,35 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("报表日期应通过日历控件选择");
             if (dateInput.SelectedDate != previousDay || endDate.SelectedDate != previousDay || grid.Items.Count != 2)
                 throw new Exception("报表应默认只查询昨天的对线记录");
+            var statistics = (ItemsControl)report.FindName("EquipmentStatistics");
+            var statisticsDate = (TextBlock)report.FindName("StatisticsDate");
+            await WaitAsync(() => statistics.Items.Count == 2);
+            if (statistics.Items[0] is not RemoteAnnotationStatistics { EquipmentType: "616", Annotated: 1, Unannotated: 3 }
+                || statistics.Items[1] is not RemoteAnnotationStatistics { EquipmentType: "AR7000", Annotated: 7, Unannotated: 0 }
+                || statisticsDate.Text != $"{previousDay:yyyy-MM-dd}")
+                throw new Exception("报表统计应默认与报表日期一致，加载昨天的各机型批次数");
+            report.UpdateLayout();
+            var statisticLabels = FindTextBlocks(statistics).Select(label => label.Text).ToArray();
+            var legend = (FrameworkElement)report.FindName("StatisticsLegend");
+            var legendLabels = FindTextBlocks(legend).Select(label => label.Text).ToArray();
+            if (!statisticLabels.Contains("1") || !statisticLabels.Contains("3")
+                || !legendLabels.SequenceEqual(new[] { "已标注", "未标注" }))
+                throw new Exception("统计行应分机型显示而且只保留一份图例");
+            var viewport = (ScrollViewer)report.FindName("StatisticsScroll");
+            if (statistics.ItemContainerGenerator.ContainerFromIndex(0) is not FrameworkElement firstStatistic
+                || Math.Abs(firstStatistic.ActualWidth * statistics.Items.Count - viewport.ViewportWidth) > 2)
+                throw new Exception("机型分栏应等宽铺满统计行");
             endDate.SelectedDate = today;
             query.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => query.IsEnabled);
             if (grid.Items.Count != 4)
                 throw new Exception("共享根目录为空时，报表仍应读取全部机台及已归档目录的标注");
+            if (statisticsDate.Text != $"{previousDay:yyyy-MM-dd} 至 {today:yyyy-MM-dd}"
+                || !statistics.Items.Cast<RemoteAnnotationStatistics>().SequenceEqual(new[]
+                {
+                    new RemoteAnnotationStatistics("616", 3, 7), new("9100", 0, 5), new("AR7000", 7, 0)
+                }))
+                throw new Exception("报表统计应按机型汇总开始和结束日期内的每日批次数");
             var notes = grid.Items.Cast<RemoteAnnotation>().Select(row => row.Note).ToArray();
             if (!notes.SequenceEqual(new[] { "补充备注", "首条备注", "昨日标注", "目录已归档" }))
                 throw new Exception("报表应汇总普通机台和 616 机台的历史记录，按分析时间倒序，保留备注");
@@ -221,6 +249,7 @@ internal static partial class RemoteWindowChecks
             };
             try
             {
+                dateInput.SelectedDate = previousDay;
                 Click(report, "QueryButton");
                 var progress = (ProgressBar)report.FindName("LoadProgress");
                 var cancel = (Button)report.FindName("CancelQuery");
@@ -232,8 +261,9 @@ internal static partial class RemoteWindowChecks
                 Click(report, "CancelQuery");
                 await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await WaitAsync(() => query.IsEnabled && !progress.IsVisible);
-                if (!status.Text.Contains("查询已取消") || grid.Items.Count != 53)
-                    throw new Exception("取消应收起进度并保留上一批结果");
+                if (!status.Text.Contains("查询已取消") || grid.Items.Count != 53
+                    || statisticsDate.Text != $"{today:yyyy-MM-dd}" || statistics.Items.Count != 2)
+                    throw new Exception("取消应收起进度并保留上一批表格和统计结果");
             }
             finally { release.TrySetResult(); }
             report.Close();

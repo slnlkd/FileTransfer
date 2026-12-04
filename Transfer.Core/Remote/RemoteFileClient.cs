@@ -326,6 +326,19 @@ public sealed class RemoteFileClient(string host, int port)
     }
     public async Task<RemoteAnnotation[]> ListAnnotationsAsync(string directory, CancellationToken ct = default)
         => (await CallAsync(new("annotation-list", directory), ct)).Annotations ?? [];
+
+    public async Task<RemoteAnnotationStatistics[]> GetAnnotationStatisticsAsync(DateTime date, CancellationToken ct = default)
+    {
+        try
+        {
+            var response = await CallAsync(new("annotation-statistics", StartDate: date.Date), ct);
+            return response.AnnotationStatistics ?? throw new IOException("服务端未返回 NG 统计。");
+        }
+        catch (IOException ex) when (ex.Message == "未知的文件管理命令")
+        {
+            throw new IOException("请更新服务端以查看 NG 统计。", ex);
+        }
+    }
     public async Task<RemoteAnnotation[]> GetAnnotationReportAsync(DateTime start, DateTime end, string equipmentFilter,
         IProgress<int>? progress = null, CancellationToken ct = default)
     {

@@ -12,7 +12,7 @@ namespace RemoteFiles.Server;
 /// 表名在运行时从 all_tables 解析（兼容全大写/混合大小写、不同 schema），
 /// 字典读 RpaDataItems(ItemCode=ExceptionType / ExceptionSol) + RpaDataItemDetails。
 /// </summary>
-internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepository, INgAnnotationRepository
+internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepository, INgAnnotationRepository, IAnnotationStatisticsRepository
 {
     internal const string CategoryItemCode = "ExceptionType";
     internal const string PlanItemCode = "ExceptionSol";
@@ -71,6 +71,23 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         return new(folder, equipmentNo, Text(reader, 7), date, Text(reader, 0),
             Text(reader, 1), Text(reader, 2), Text(reader, 6), Text(reader, 3),
             reader.IsDBNull(4) ? null : reader.GetDateTime(4), image);
+    }
+
+    public async Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime date, CancellationToken ct)
+    {
+        var end = date.AddDays(1);
+        await using var connection = await OpenAsync(ct);
+        await using var command = Create(connection, OracleAnnotationSql.SelectStatistics(await TableAsync(connection, ct)));
+        command.Parameters.Add("pResult", OracleDbType.NVarchar2, 50).Value = "N";
+        command.Parameters.Add("pStartTime", OracleDbType.TimeStamp).Value = date;
+        command.Parameters.Add("pEndTime", OracleDbType.TimeStamp).Value = end;
+        command.Parameters.Add("pStartDate", OracleDbType.Date).Value = date;
+        command.Parameters.Add("pEndDate", OracleDbType.Date).Value = end;
+        var statistics = new List<RemoteAnnotationStatistics>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            statistics.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2)));
+        return statistics.ToArray();
     }
 
     public async Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipmentNo, DateTime start, DateTime end, CancellationToken ct)

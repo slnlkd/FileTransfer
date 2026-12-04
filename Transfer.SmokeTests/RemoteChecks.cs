@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -38,6 +39,42 @@ internal static class RemoteChecks
         string updateDestination = Path.Combine(testRoot, "update-download.zip");
         await client.DownloadUpdateAsync(updateInfo, updateDestination);
         check((await File.ReadAllBytesAsync(updateDestination)).SequenceEqual(updateBytes), "更新包下载与 SHA-256 校验");
+        string publishRoot = Path.Combine(root, "FileTransfer.Server", "updates");
+        Directory.CreateDirectory(publishRoot);
+        foreach (var file in Directory.GetFiles(updateRoot)) File.Copy(file, Path.Combine(publishRoot, Path.GetFileName(file)));
+        server.UpdateDirectory = publishRoot;
+        string artifact = Path.Combine(testRoot, "github-update.zip");
+        const string packageName = "FileTransfer.Client-9.9.10-win-x64.zip";
+        byte[] newBytes = Encoding.UTF8.GetBytes("next-update-package");
+        string newHash = Convert.ToHexString(SHA256.HashData(newBytes));
+        void WriteArtifact(string hash, string version = "9.9.10")
+        {
+            File.Delete(artifact);
+            string name = $"FileTransfer.Client-{version}-win-x64.zip";
+            using var archive = ZipFile.Open(artifact, ZipArchiveMode.Create);
+            using (var entry = archive.CreateEntry("manifest.json").Open())
+                JsonSerializer.Serialize(entry, new { version, file = name, sha256 = hash, notes = "一键发布" });
+            using var package = archive.CreateEntry(name).Open();
+            package.Write(newBytes);
+        }
+        const string target = "FileTransfer.Server/updates";
+        WriteArtifact(new string('0', 64));
+        await ExpectRejected(() => RemoteClientUpdatePublisher.PublishAsync(client, target, artifact), check, "一键发布拒绝损坏的更新包");
+        check((await client.CheckUpdateAsync()).Version == "9.9.9" && !File.Exists(Path.Combine(publishRoot, packageName)), "校验失败时保持线上清单和文件不变");
+        WriteArtifact(newHash);
+        // Simulate an earlier attempt completing the ZIP upload before the manifest was replaced.
+        await File.WriteAllBytesAsync(Path.Combine(publishRoot, packageName), newBytes);
+        var published = await RemoteClientUpdatePublisher.PublishAsync(client, target, artifact);
+        var activeRelease = await client.CheckUpdateAsync();
+        check(published == "9.9.10" && activeRelease.Version == published && activeRelease.Sha256 == newHash
+            && File.Exists(Path.Combine(publishRoot, "client.zip")), "一键发布复用已校验的 ZIP，再切换清单且保留旧包");
+        check(await RemoteClientUpdatePublisher.PublishAsync(client, target, artifact) == published, "重复发布同一个包可安全重试");
+        WriteArtifact(newHash, "9.9.8");
+        await ExpectRejected(() => RemoteClientUpdatePublisher.PublishAsync(client, target, artifact), check, "一键发布拒绝降级");
+        WriteArtifact(newHash, "9.9.11");
+        check(await RemoteClientUpdatePublisher.PublishAsync(client, target, artifact) == "9.9.11"
+            && (await client.CheckUpdateAsync()).Version == "9.9.11"
+            && File.Exists(Path.Combine(publishRoot, "FileTransfer.Client-9.9.11-win-x64.zip")), "一键发布上传新 ZIP 并确认服务端开始分发");
         string pageRoot = Path.Combine(root, "分页");
         Directory.CreateDirectory(pageRoot);
         for (int i = 1; i <= 620; i++) await File.WriteAllTextAsync(Path.Combine(pageRoot, i + ".txt"), "");

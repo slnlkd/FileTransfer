@@ -64,6 +64,7 @@ public partial class RemoteBrowser : UserControl
     public event Action<string, double, bool, bool>? ProgressChanged;
     public event Action<int, int?>? SelectionCountChanged;
     public bool IsBusy => busy || dragInProgress;
+    internal string CurrentDirectory => directory;
     public string? ProtocolWarning { get; private set; }
     private async void Grid_Sorting(object sender, DataGridSortingEventArgs e)
     {
@@ -720,7 +721,8 @@ public partial class RemoteBrowser : UserControl
         }
         if (entry is not null) SelectAndReveal(entry);
     }
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await ExecuteAsync(async () =>
+    private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshDirectoryAsync();
+    internal Task RefreshDirectoryAsync() => ExecuteAsync(async () =>
     {
         // 刷新会丢弃未过滤缓存，确保目录树看到服务端最新内容。
         navigation.InvalidateCache();

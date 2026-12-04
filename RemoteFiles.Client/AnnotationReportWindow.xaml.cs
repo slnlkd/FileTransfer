@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -56,6 +57,25 @@ public partial class AnnotationReportWindow : Window
         await RefreshAsync();
     }
 
+    private async Task<(RemoteAnnotationStatistics[] Rows, string Status)> LoadStatisticsAsync(
+        DateTime start, DateTime end, CancellationToken token)
+    {
+        try
+        {
+            var rows = await query.LoadStatisticsAsync(start, end, token);
+            return (rows, rows.Length == 0 ? "所选日期暂无 NG 批次" : "");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return ([], ""); }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "加载机型标注统计失败；对线开始日期 {StartDate}，结束日期 {EndDate}", start, end);
+            string status = ex is IOException && ex.Message is
+                "请更新服务端以查看 NG 统计。" or "当前服务端未配置 Oracle NG 统计。"
+                ? ex.Message : "统计加载失败，查询时可重试";
+            return ([], status);
+        }
+    }
+
     private void ResetFilters()
     {
         var today = DateTime.Today;
@@ -100,9 +120,12 @@ public partial class AnnotationReportWindow : Window
             if (closed || token.IsCancellationRequested || !ReferenceEquals(activeQuery, request)) return;
             ReportStatus.Text = $"正在读取标注记录 · 已接收 {received} 条";
         });
+        var statisticsTask = LoadStatisticsAsync(start, end, token);
         try
         {
             var result = await query.LoadAsync(start, end, device, progress, token);
+            if (!statisticsTask.IsCompleted) ReportStatus.Text = "正在汇总所选日期的 NG 统计…";
+            var (statistics, statisticsStatus) = await statisticsTask;
             token.ThrowIfCancellationRequested();
             if (closed) return;
             AddChoices(TypeFilter, result.Select(row => DisplayEquipmentType(row.EquipmentType)));
@@ -122,6 +145,9 @@ public partial class AnnotationReportWindow : Window
             results = new(matching);
             pageIndex = 0;
             RenderPage();
+            StatisticsDate.Text = start == end ? $"{start:yyyy-MM-dd}" : $"{start:yyyy-MM-dd} 至 {end:yyyy-MM-dd}";
+            EquipmentStatistics.ItemsSource = statistics;
+            StatisticsStatus.Text = statisticsStatus;
             ReportStatus.Text = matching.Length == 0 ? "所选日期没有符合筛选条件的标注。" : $"共 {matching.Length} 条标注记录";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -134,8 +160,14 @@ public partial class AnnotationReportWindow : Window
         }
         finally
         {
+            if (!statisticsTask.IsCompleted) request.Cancel();
+            await statisticsTask;
             activeQuery = null;
-            if (!closed) SetQueryLoading(false);
+            if (!closed)
+            {
+                if (EquipmentStatistics.ItemsSource is null) StatisticsStatus.Text = "统计暂未更新";
+                SetQueryLoading(false);
+            }
         }
     }
 

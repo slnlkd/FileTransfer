@@ -160,6 +160,9 @@ public sealed class RemoteFileService : IAsyncDisposable
                     case "annotation-dictionary": response = new(true, Dictionary: await Annotations.DictionaryAsync(ct)); break;
                     case "annotation-dictionary-add": response = new(true, Dictionary: await Annotations.AddDictionaryItemAsync(request.Path, request.Text, ct)); break;
                     case "annotation-list": response = new(true, Annotations: await Annotations.ListAsync(request.Path, ct)); break;
+                    case "annotation-statistics":
+                        response = new(true) { AnnotationStatistics = await Annotations.ReadStatisticsAsync(request.StartDate, ct) };
+                        break;
                     case "annotation-report":
                         if (await SendAnnotationReportAsync(stream, request, ct) is not { } report) return;
                         response = report;

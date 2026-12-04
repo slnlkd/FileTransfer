@@ -117,7 +117,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-ng.ps1
 
 在 GitHub 的 **Actions → 内网发版与 CI → Run workflow** 中填写客户端版本和更新说明。流水线运行 Release 构建、冒烟测试和完整 WPF 回归，通过后可下载 `FileTransfer.Client-<版本>-update` 产物。勾选「同时生成服务端部署包」时，还会生成单独的服务端 ZIP，版本沿用服务端项目版本。
 
-将客户端产物的外层 ZIP 解压一次，然后在能写入服务端 `updates` 目录的电脑上运行：
+发布人员可在自己的电脑上单独构建「发布专用」客户端。GitHub Actions 打出的普通更新包仅用于客户分发，发布专用版通过本机重新构建更新。
+
+```powershell
+dotnet publish .\RemoteFiles.Client\RemoteFiles.Client.csproj -c Release -r win-x64 --self-contained true -p:EnableUpdatePublishing=true -o .\artifacts\publish\admin-client
+```
+
+在发布专用版里连接服务端，打开正在使用的 `updates` 目录，点右上角「发布更新」。选择 GitHub 下载的客户端产物 ZIP，或选择解压后的 `manifest.json`。客户端校验版本和 SHA-256，先传 ZIP，再替换清单，并保留旧包。首次建立 `updates` 和清单时可用下面的本地安装脚本。
+
+也可以将客户端产物的外层 ZIP 解压一次，在能写入服务端 `updates` 目录的电脑上运行：
 
 ```powershell
 pwsh -NoProfile -File .\Local\install-client-update.ps1 -SourceDirectory .\FileTransfer.Client-2.1.1-update -Destination D:\RPASoftwares\FileTransfer\FileTransfer.Server\updates

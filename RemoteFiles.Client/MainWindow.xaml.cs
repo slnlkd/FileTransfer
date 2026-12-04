@@ -21,6 +21,8 @@ public partial class MainWindow : Window
     private int connectedPort;
     private string[] recentEndpoints = [];
     private readonly ClientUpdateService updateService = new();
+    private CancellationTokenSource? updatePublish = null;
+    private bool IsPublishingEdition { get; set; }
     private RemoteUpdateInfo? pendingUpdate;
     private LogViewer? logViewer;
     private AnnotationReportWindow? annotationReportWindow;
@@ -33,6 +35,7 @@ public partial class MainWindow : Window
         endpointSettings = new(settingsPath); InitializeComponent();
         var version = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0);
         Title = $"远程文件管理 · 客户端 v{version.ToString(3)}";
+        ConfigureUpdatePublishing();
         UpdateThemeButton();
         if (Browser.FindName("FileGrid") is DataGrid fileGrid) WindowLayout.Attach(this, "remote-client", fileGrid);
         Browser.StatusChanged += (text, key, highlight) => SetStatus(text, ThemeBrush(key), highlight);
@@ -50,11 +53,14 @@ public partial class MainWindow : Window
         updateTimer.Start();
         Closing += (_, _) =>
         {
+            updatePublish?.Cancel();
             updateTimer.Stop();
             updateCheck?.Cancel();
             Log.Information("远程文件客户端窗口关闭");
         };
     }
+    partial void ConfigureUpdatePublishing();
+
     private void SetEndpointOptions(string endpoint)
     {
         EndpointBox.ItemsSource = recentEndpoints.Concat(EndpointSettingsService.PresetEndpoints).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -68,7 +74,7 @@ public partial class MainWindow : Window
     }
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
-        if (connecting || Browser.IsBusy)
+        if (connecting || Browser.IsBusy || updatePublish is not null)
         {
             SetStatus("当前操作进行中，请稍后再连接。", ThemeBrush("WarningBrush"));
             return;
@@ -162,7 +168,7 @@ public partial class MainWindow : Window
     }
     private async Task CheckForUpdatesAsync(bool silent)
     {
-        if (updateCheck is not null || connecting || connectedPort == 0) return;
+        if (IsPublishingEdition || updateCheck is not null || connecting || connectedPort == 0) return;
         using var check = new CancellationTokenSource();
         updateCheck = check;
         try

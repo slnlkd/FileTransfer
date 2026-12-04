@@ -35,6 +35,39 @@ internal static class OracleAnnotationSql
             " WHERE \"AUTOLINE_DATE\" >= :pStart AND \"AUTOLINE_DATE\" < :pEnd" +
             (filterEquipment ? " AND INSTR(UPPER(\"EQP_ID\"), UPPER(:pEquipment)) > 0" : "") + AnnotationOrder;
 
+    public static string SelectStatistics(string table) => $"""
+        WITH ng_batches AS (
+            SELECT DISTINCT "EquipmentNo" AS equipment, UPPER(TRIM("Parameter2")) AS batch
+            FROM {ResultsTable}
+            WHERE "AlignmentResult" = :pResult AND "AlignmentStartTime" >= :pStartTime
+              AND "AlignmentStartTime" < :pEndTime AND TRIM("Parameter2") IS NOT NULL
+              AND "EquipmentNo" IS NOT NULL
+        ), marked AS (
+            SELECT "EQP_ID" AS equipment, UPPER(TRIM("JOB_BATCH_NUMBER")) AS batch,
+                   MIN(TRIM("EQP_TYPE")) AS equipment_type
+            FROM {table}
+            WHERE "AUTOLINE_DATE" >= :pStartDate AND "AUTOLINE_DATE" < :pEndDate
+              AND TRIM("JOB_BATCH_NUMBER") IS NOT NULL
+            GROUP BY "EQP_ID", UPPER(TRIM("JOB_BATCH_NUMBER"))
+        ), equipment_types AS (
+            SELECT i."EquipmentNo" AS equipment, MIN(TRIM(t."Name")) AS equipment_type
+            FROM "RCMDB"."RpaEquipmentInfos" i
+            JOIN "RCMDB"."RpaEquipmentTypes" t ON t."Id" = i."EquipmentTypeId"
+            GROUP BY i."EquipmentNo"
+        ), classified AS (
+            SELECT UPPER(COALESCE(TO_NCHAR(e.equipment_type), TO_NCHAR(m.equipment_type), N'未知机型')) AS equipment_type,
+                   CASE WHEN m.batch IS NULL THEN 0 ELSE 1 END AS is_marked
+            FROM ng_batches n
+            LEFT JOIN marked m ON m.equipment = n.equipment AND m.batch = n.batch
+            LEFT JOIN equipment_types e ON e.equipment = n.equipment
+        ), normalized AS (
+            SELECT CASE WHEN equipment_type = N'DS616' THEN N'616' ELSE equipment_type END AS equipment_type, is_marked
+            FROM classified
+        )
+        SELECT equipment_type, SUM(is_marked), COUNT(*) - SUM(is_marked)
+        FROM normalized GROUP BY equipment_type ORDER BY equipment_type
+        """;
+
     public static string SelectAnnotatedBatches(string table) => "SELECT DISTINCT TRUNC(\"AUTOLINE_DATE\"), \"JOB_BATCH_NUMBER\" FROM " + table +
             " WHERE \"EQP_ID\" = :pEqp AND \"AUTOLINE_DATE\" >= :pStart AND \"AUTOLINE_DATE\" < :pEnd AND \"JOB_BATCH_NUMBER\" IS NOT NULL";
 

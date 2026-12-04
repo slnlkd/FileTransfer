@@ -75,10 +75,11 @@ internal static partial class RemoteWindowChecks
         Console.WriteLine("通过：提交和撤销等待期间禁止切图及筛选，收到结果后正常关闭且仅写入一次");
     }
 
-    private sealed class GatedAnnotationRepository(IAnnotationRepository inner) : IAnnotationRepository
+    private sealed class GatedAnnotationRepository(IAnnotationRepository inner) : IAnnotationRepository, IAnnotationStatisticsRepository
     {
         public TaskCompletionSource? DictionaryRelease { get; init; }
         public Func<CancellationToken, Task>? BeforeReportAsync { get; set; }
+        public Func<DateTime, RemoteAnnotationStatistics[]>? Statistics { get; init; }
         public int DictionaryReads;
         public TaskCompletionSource Started { get; private set; } = new();
         public TaskCompletionSource Release { get; private set; } = new();
@@ -93,6 +94,8 @@ internal static partial class RemoteWindowChecks
         }
         public Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipment, DateTime start, DateTime end, CancellationToken ct) =>
             inner.ListAnnotatedBatchesAsync(equipment, start, end, ct);
+        public Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime date, CancellationToken ct) =>
+            Task.FromResult(Statistics?.Invoke(date) ?? []);
         public async Task<RemoteAnnotation> SaveAsync(RemoteAnnotation record, CancellationToken ct = default)
         {
             Started.TrySetResult(); await Release.Task.WaitAsync(ct); return await inner.SaveAsync(record, ct);

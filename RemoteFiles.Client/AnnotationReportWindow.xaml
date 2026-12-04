@@ -104,6 +104,7 @@
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -152,7 +153,60 @@
             <Button x:Name="QueryButton" Grid.Column="8" Content="查询" Click="Query_Click" IsDefault="True" Style="{DynamicResource FormPrimaryButton}"
                     VerticalAlignment="Bottom" Height="{DynamicResource ToolbarControlHeight}" MinWidth="52"/>
         </Grid>
-        <DataGrid x:Name="ReportGrid" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
+        <Border Grid.Row="1" MinHeight="34" Margin="0,0,0,8" Padding="10,4"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource HairlineBrush}"
+                BorderThickness="1" CornerRadius="{DynamicResource ControlCornerRadius}"
+                ToolTip="按所选对线日期统计，同一机台同一天同一批次只计一次。">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="NG 统计" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="StatisticsDate" Margin="7,0,0,0" Foreground="{DynamicResource MutedBrush}"/>
+                </StackPanel>
+                <TextBlock x:Name="StatisticsStatus" DockPanel.Dock="Right" VerticalAlignment="Center"
+                           Foreground="{DynamicResource MutedBrush}" Text="正在统计…"/>
+                <StackPanel x:Name="StatisticsLegend" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                            Margin="12,0,0,0" TextElement.Foreground="{DynamicResource MutedBrush}">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasItems, ElementName=EquipmentStatistics}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <Ellipse Width="6" Height="6" Fill="{DynamicResource SuccessBrush}" Margin="0,0,5,0"/>
+                    <TextBlock Text="已标注" Margin="0,0,10,0"/>
+                    <Ellipse Width="6" Height="6" Fill="{DynamicResource WarningBrush}" Margin="0,0,5,0"/>
+                    <TextBlock Text="未标注"/>
+                </StackPanel>
+                <ScrollViewer x:Name="StatisticsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False">
+                    <ItemsControl x:Name="EquipmentStatistics" MinWidth="{Binding ViewportWidth, ElementName=StatisticsScroll}"
+                                  AutomationProperties.Name="所选对线日期各机型标注统计">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1,0,0,0" Padding="10,0">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding EquipmentType}" FontWeight="SemiBold" Margin="0,0,10,0"/>
+                                        <TextBlock Text="{Binding Annotated, StringFormat=N0}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SuccessBrush}"
+                                                   AutomationProperties.Name="{Binding Annotated, StringFormat='已标注 {0:N0}'}"/>
+                                        <TextBlock Text="/" Margin="5,0" Foreground="{DynamicResource MutedBrush}"/>
+                                        <TextBlock Text="{Binding Unannotated, StringFormat=N0}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource WarningBrush}"
+                                                   AutomationProperties.Name="{Binding Unannotated, StringFormat='未标注 {0:N0}'}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+        <DataGrid x:Name="ReportGrid" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
                   Sorting="ReportGrid_Sorting"
                   EnableRowVirtualization="True" EnableColumnVirtualization="True" ClipboardCopyMode="ExcludeHeader"
                   SelectionUnit="FullRow" SelectionMode="Single" RowStyle="{StaticResource ReportRow}"
@@ -180,7 +234,7 @@
                                     Width="1.7*" MinWidth="70" ElementStyle="{StaticResource ReportColumnText}"/>
             </DataGrid.Columns>
         </DataGrid>
-        <DockPanel Grid.Row="2" Margin="0,5,0,0">
+        <DockPanel Grid.Row="3" Margin="0,5,0,0">
             <StackPanel x:Name="Pager" DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
                 <TextBlock Text="每页" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="{DynamicResource MutedBrush}"/>
                 <ComboBox x:Name="PageSize" Width="69" Height="26" Margin="0,0,6,0" Style="{StaticResource ReportFilter}"
