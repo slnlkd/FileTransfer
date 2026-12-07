@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "servers": [
+    { "name": "RCM-AI-01", "host": "10.100.40.181", "port": 9599, "directory": "FileTransfer.Server/updates" },
+    { "name": "RCM-AI-02", "host": "10.100.40.182", "port": 9599, "directory": "FileTransfer.Server/updates" },
+    { "name": "RCM-AI-03", "host": "10.100.40.183", "port": 9599, "directory": "FileTransfer.Server/updates" }
+  ]
+}

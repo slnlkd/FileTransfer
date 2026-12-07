@@ -117,13 +117,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-ng.ps1
 
 在 GitHub 的 **Actions → 内网发版与 CI → Run workflow** 中填写客户端版本和更新说明。流水线运行 Release 构建、冒烟测试和完整 WPF 回归，通过后可下载 `FileTransfer.Client-<版本>-update` 产物。勾选「同时生成服务端部署包」时，还会生成单独的服务端 ZIP，版本沿用服务端项目版本。
 
-发布人员可在自己的电脑上单独构建「发布专用」客户端。GitHub Actions 打出的普通更新包仅用于客户分发，发布专用版通过本机重新构建更新。
+发布和日常使用共用同一个客户端。需要发布时，在 `RemoteFiles.Client` 项目目录创建 `publishing.json`，保存下面的内容，然后从仓库内的构建输出运行客户端。解决方案资源管理器会在 `RemoteFiles.Client` 项目下显示这份文件。保留它作为本地未跟踪配置。
 
-```powershell
-dotnet publish .\RemoteFiles.Client\RemoteFiles.Client.csproj -c Release -r win-x64 --self-contained true -p:EnableUpdatePublishing=true -o .\artifacts\publish\admin-client
+```json
+{
+  "enabled": true,
+  "servers": [
+    { "host": "10.100.40.181", "port": 9599, "directory": "FileTransfer.Server/updates" },
+    { "host": "10.100.40.182", "port": 9599, "directory": "FileTransfer.Server/updates" },
+    { "host": "10.100.40.183", "port": 9599, "directory": "FileTransfer.Server/updates" }
+  ]
+}
 ```
 
-在发布专用版里连接服务端，打开正在使用的 `updates` 目录，点右上角「发布更新」。选择 GitHub 下载的客户端产物 ZIP，或选择解压后的 `manifest.json`。客户端校验版本和 SHA-256，先传 ZIP，再替换清单，并保留旧包。首次建立 `updates` 和清单时可用下面的本地安装脚本。
+点击「发布更新」先显示本地准备进度，生成版本号和发布说明，再执行 Release 构建、冒烟检查和打包。完成后打开发布窗口，上方显示固定的版本和说明，下方按名称和 IP 列出服务器。点击各台右侧的「发布」，确认后打开该台上传进度，100% 时提示成功，关闭提示后返回列表，按钮显示「已发布」。各台复用同一个包。名称可通过配置中的 `name` 修改，端口和共享目录通过 `port`、`directory` 修改。工作区有 Git 更改时优先使用 Local/release-notes.txt 中按功能分组的发布说明草稿，每次发布前维护本轮功能要点；没有草稿时列出 Git 更改。工作区没有更改时使用最近一条 Git 提交说明。执行构建的电脑需要 .NET SDK、PowerShell 7、Git 和可用的源码目录。首次建立 `updates` 和清单时可用下面的本地安装脚本。
 
 也可以将客户端产物的外层 ZIP 解压一次，在能写入服务端 `updates` 目录的电脑上运行：
 

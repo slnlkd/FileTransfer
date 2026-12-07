@@ -61,17 +61,16 @@ internal static partial class RemoteWindowChecks
         if (FindButtonByContent(imageWindow, "← 上一张") is not null || FindButtonByContent(imageWindow, "下一张 →") is not null)
             throw new Exception("不应保留上一张/下一张文本按钮");
         if (previousArrow.IsEnabled || !nextArrow.IsEnabled) throw new Exception("首张图片时箭头状态错误");
-        // 箭头默认隐藏；指针进入图片区域后变淡出现，离开约 1 秒后淡出；悬停 0.8 秒浮出“下一张”提示。
-        if (nextArrow.Opacity > 0.05) throw new Exception("箭头默认应隐藏");
         await CheckImageContextMenuAsync(imageWindow, Path.Combine(root, "early.png"));
         var stageField = typeof(ImageViewer).GetField("stage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) ?? throw new Exception("找不到图片舞台");
         var stageElement = (Grid)stageField.GetValue(imageWindow)!;
-        // The host's real pointer must not restart the hover animation during the simulated mouse leave.
+        // Keep the host pointer clear while checking both idle and simulated hover states.
         var (left, top) = (imageWindow.Left, imageWindow.Top);
         try
         {
             imageWindow.Left = imageWindow.Top = -32000;
             await FlushAsync(imageWindow);
+            await WaitAsync(() => nextArrow.Opacity < 0.05);
             stageElement.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
             await WaitAsync(() => nextArrow.Opacity > 0.3);
             stageElement.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });

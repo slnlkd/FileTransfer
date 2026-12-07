@@ -1,7 +1,9 @@
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using Microsoft.Win32;
+using System.Windows.Automation;
+using System.Windows.Media;
 using Serilog;
 using Transfer.Core.Remote;
 
@@ -9,82 +11,76 @@ namespace RemoteFiles.Client;
 
 public partial class MainWindow
 {
-    partial void ConfigureUpdatePublishing()
+    private bool openingRelease;
+    private void ConfigureUpdatePublishing()
     {
-        IsPublishingEdition = true;
-        Title += " · 发布专用";
+        string repository = LocalReleaseBuilder.FindLocalRepository();
+        if (repository.Length == 0) return;
+        string path = Path.Combine(repository, "RemoteFiles.Client", "publishing.json");
+        if (!File.Exists(path)) return;
+        LocalPublishingSettings? settings;
+        try { settings = JsonSerializer.Deserialize<LocalPublishingSettings>(File.ReadAllText(path), JsonSerializerOptions.Web); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warning(ex, "无法读取本机发布配置；文件 {PublishingSettingsPath}", path);
+            return;
+        }
+        if (settings is not { Enabled: true }) return;
+        var glyph = new System.Windows.Shapes.Path
+        {
+            Data = (Geometry)FindResource("PublishUpdateGeometry"),
+            Style = (Style)FindResource("SmallIconGlyph")
+        };
         var button = new Button
         {
-            Content = "发布更新",
-            Margin = new Thickness(0, 0, 6, 0),
-            ToolTip = "在服务端 updates 目录发布客户端更新",
-            Style = (Style)FindResource("ConnectToolbarButton")
+            Content = glyph,
+            Margin = new Thickness(0, 0, 2, 0),
+            ToolTip = "发布更新",
+            Style = (Style)FindResource("RoundIconButton")
         };
-        button.Click += PublishUpdate_Click;
+        AutomationProperties.SetName(button, "发布更新");
+        button.Click += (_, _) => PublishUpdate(path, repository);
         WindowActions.Children.Insert(0, button);
     }
 
-    private async void PublishUpdate_Click(object sender, RoutedEventArgs e)
+    private async void PublishUpdate(string settingsPath, string repository)
     {
-        if (connecting || Browser.IsBusy || updatePublish is not null) return;
-        if (connectedPort == 0)
-        {
-            SetStatus("请先连接要发布更新的服务端。", ThemeBrush("WarningBrush"));
-            return;
-        }
-        string target = Browser.CurrentDirectory;
-        if (!Path.GetFileName(target).Equals("updates", StringComparison.OrdinalIgnoreCase))
-        {
-            SetStatus("请先打开服务端的 updates 目录，再点击发布更新。", ThemeBrush("WarningBrush"));
-            return;
-        }
-        string endpoint = EndpointSettingsService.FormatEndpoint(connectedHost, connectedPort);
-        var dialog = new OpenFileDialog
-        {
-            Title = $"发布客户端更新到 {endpoint} / {target}",
-            Filter = "GitHub 客户端更新产物或清单 (*.zip;manifest.json)|*.zip;manifest.json"
-        };
-        if (dialog.ShowDialog(this) != true) return;
-
-        using var publish = new CancellationTokenSource();
-        updatePublish = publish;
-        var button = (Button)sender;
-        button.IsEnabled = ConnectButton.IsEnabled = Browser.IsEnabled = UpdateBadge.IsEnabled = false;
-        string stage = "正在校验客户端更新包…";
-        UpdateBrowserProgress(stage, 0, true, true);
-        SetStatus(stage, ThemeBrush("MutedBrush"));
-        string? version = null;
+        if (connecting || Browser.IsBusy || openingRelease) return;
+        LocalPublishingSettings settings;
         try
         {
-            var status = new Progress<string>(text =>
-            {
-                if (updatePublish != publish) return;
-                stage = text;
-                UpdateBrowserProgress(stage, 0, true, true);
-                SetStatus(stage, ThemeBrush("MutedBrush"));
-            });
-            var progress = new Progress<double>(percent =>
-            {
-                if (updatePublish == publish) UpdateBrowserProgress(stage, percent, false, true);
-            });
-            version = await RemoteClientUpdatePublisher.PublishAsync(new(connectedHost, connectedPort), target,
-                dialog.FileName, status, progress, publish.Token);
+            settings = JsonSerializer.Deserialize<LocalPublishingSettings>(File.ReadAllText(settingsPath), JsonSerializerOptions.Web)
+                ?? throw new IOException("发布配置为空。");
+            if (!settings.Enabled) return;
+            settings.GetServers();
         }
-        catch (OperationCanceledException) when (publish.IsCancellationRequested) { }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            Log.Warning(ex, "发布客户端更新失败；服务端 {Endpoint}，目录 {Target}", endpoint, target);
-            SetStatus("发布更新失败：" + ex.Message, ThemeBrush("DangerBrush"));
+            SetStatus(ex.Message, ThemeBrush("DangerBrush"));
+            return;
         }
-        finally
+        openingRelease = true;
+        try
         {
-            updatePublish = null;
-            button.IsEnabled = ConnectButton.IsEnabled = Browser.IsEnabled = UpdateBadge.IsEnabled = true;
-            UpdateBrowserProgress("", 0, false, false);
+            string root = settings.SourceDirectory ?? repository;
+            string? artifact;
+            try { artifact = await LocalReleaseSession.LoadAsync(root); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                SetStatus(ex.Message, ThemeBrush("DangerBrush"));
+                return;
+            }
+            if (artifact is null)
+            {
+                var preparation = new LocalReleaseWindow(root, settings.GetServers()) { Owner = this, Icon = Icon };
+                preparation.ShowDialog();
+                artifact = preparation.PreparedArtifact;
+            }
+            if (artifact is null) return;
+            var window = new ReleaseServersWindow(settings.SourceDirectory ?? repository, settings.GetServers(), artifact)
+                { Owner = this, Icon = Icon };
+            window.ShowDialog();
         }
-        if (version is null || publish.IsCancellationRequested) return;
-        await Browser.RefreshDirectoryAsync();
-        SetStatus($"客户端 {version} 已发布到 {endpoint}。", ThemeBrush("SuccessBrush"));
-        _ = CheckForUpdatesAsync(true);
+        finally { openingRelease = false; }
     }
 }
