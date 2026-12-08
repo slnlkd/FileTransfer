@@ -80,15 +80,15 @@ internal static partial class RemoteWindowChecks
         try
         {
             await browser.ConnectAsync(endpoint);
-            ((TextBox)browser.FindName("NgStartDate")).Text = "2026-11-19";
-            ((TextBox)browser.FindName("NgEndDate")).Text = "2026-11-20";
+            ((TextBox)NgPart(browser, "NgStartDate")).Text = "2026-11-19";
+            ((TextBox)NgPart(browser, "NgEndDate")).Text = "2026-11-20";
             typeof(ClientBrowser).GetMethod("SetLocalFilter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(browser, ["ng"]);
             await WaitAsync(() => !browser.IsBusy);
             var machine = (await endpoint.CallAsync(new("list"))).Entries!.Single();
             await browser.OpenAsync(machine);
             var overview = (FrameworkElement)browser.FindName("NgOverviewPanel");
-            var overviewDays = (ItemsControl)browser.FindName("NgOverviewDays");
+            var overviewDays = (ItemsControl)NgPart(browser, "NgOverviewDays");
             await FlushAsync(browser);
             int initialRequests = Volatile.Read(ref overviewRequests);
             delayOverview = true;
@@ -117,7 +117,7 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("普通关闭标注窗口时不应自动定位下一批");
             if (Volatile.Read(ref overviewRequests) != initialRequests)
                 throw new Exception("普通关闭标注窗口不应重查 NG 总览");
-            ((RadioButton)browser.FindName("NgPendingFilter")).IsChecked = true;
+            ((RadioButton)NgPart(browser, "NgPendingFilter")).IsChecked = true;
             await FlushAsync(browser);
             first = FindButton(overview, "标注批次 1") ?? throw new Exception("未标注筛选丢失首个批次");
             first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -153,7 +153,7 @@ internal static partial class RemoteWindowChecks
                 var nextButton = FindButton(overview, "标注批次 " + next)!;
                 // BringIntoView 在布局队列中完成；获焦并不代表滚动已经结束。
                 await FlushAsync(nextButton);
-                var scroll = (ScrollViewer)browser.FindName("NgOverviewScroll");
+                var scroll = (ScrollViewer)NgPart(browser, "NgOverviewScroll");
                 var bounds = nextButton.TransformToAncestor(scroll).TransformBounds(new Rect(nextButton.RenderSize));
                 if (!nextButton.IsVisible || bounds.Top < -1 || bounds.Bottom > scroll.ActualHeight + 1)
                     throw new Exception("下一批卡片应自动展开并滚动到可见区域");
@@ -268,9 +268,9 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => FindButton(viewer, "添加到备注：预置备注") is not null);
             var remarkScroll = (ScrollViewer)AnnotationField(viewer, "remarkScroll");
             remarkScroll.UpdateLayout();
-            if (remarkScroll.Height != 192 || remarkScroll.Visibility != Visibility.Visible
+            if (remarkScroll.Height != 288 || remarkScroll.Visibility != Visibility.Visible
                 || remarkScroll.ScrollableHeight <= 0 || remarkScroll.VerticalScrollBarVisibility != ScrollBarVisibility.Auto)
-                throw new Exception("备注标签区应固定六行高度，标签较多时只在区域内滚动");
+                throw new Exception("备注标签区应固定九行高度，更多标签在区域内滚动");
             var contextBlock = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "A601 · 2026-11-20 · 批次 1001")
                 ?? throw new Exception("标注窗口应显示机台、日期和批次");
             if (contextBlock.Foreground is not SolidColorBrush contextInk
@@ -519,15 +519,15 @@ internal static partial class RemoteWindowChecks
                 && item.Note == "手写内容；已通知设备；等待复核"))
                 throw new Exception("重新打开下拉框后应能选用并提交新字典项");
             var overview = (FrameworkElement)browser.FindName("NgOverviewPanel");
-            ((TextBox)browser.FindName("NgStartDate")).Text = "2026-11-20";
-            ((TextBox)browser.FindName("NgEndDate")).Text = "2026-11-20";
+            ((TextBox)NgPart(browser, "NgStartDate")).Text = "2026-11-20";
+            ((TextBox)NgPart(browser, "NgEndDate")).Text = "2026-11-20";
             var machine = (await endpoint.CallAsync(new("list"))).Entries!.Single(item => item.Name == "A601");
             await browser.OpenAsync(machine);
-            var overviewDays = (ItemsControl)browser.FindName("NgOverviewDays");
-            var pendingFilter = (RadioButton)browser.FindName("NgPendingFilter");
+            var overviewDays = (ItemsControl)NgPart(browser, "NgOverviewDays");
+            var pendingFilter = (RadioButton)NgPart(browser, "NgPendingFilter");
             void CheckFilterCounts(string all, string pendingCount, string done)
             {
-                string? Count(string name) => (browser.FindName(name) as System.Windows.Documents.Run)?.Text.Trim();
+                string? Count(string name) => (NgPart(browser, name) as System.Windows.Documents.Run)?.Text.Trim();
                 if (Count("NgAllCount") != all || Count("NgPendingCount") != pendingCount || Count("NgDoneCount") != done)
                     throw new Exception($"状态筛选应显示查询范围内的批次数量（全部 {all}、未标注 {pendingCount}、已标注 {done}）");
             }
@@ -544,7 +544,7 @@ internal static partial class RemoteWindowChecks
             }
             foreach (var (name, label, count) in new[] { ("NgAllFilter", "全部", 2), ("NgPendingFilter", "未标注", 1), ("NgDoneFilter", "已标注", 1) })
             {
-                var statusFilter = (RadioButton)browser.FindName(name);
+                var statusFilter = (RadioButton)NgPart(browser, name);
                 if (!Equals(statusFilter.ToolTip, label) || statusFilter.Content is not StackPanel filterContent
                     || !filterContent.Children.OfType<TextBlock>().Any(text => text.Text == $"{label} {count}")
                     || (name == "NgAllFilter"
@@ -579,7 +579,7 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => !viewer.IsVisible && overviewDays.Items.Count == 0 && overview.IsEnabled);
             if (pendingFilter.IsChecked != true) throw new Exception("提交标注后应保留未标注筛选");
             CheckFilterCounts("2", "0", "2");
-            ((RadioButton)browser.FindName("NgAllFilter")).IsChecked = true;
+            ((RadioButton)NgPart(browser, "NgAllFilter")).IsChecked = true;
             await FlushAsync(overview);
             if (!FindTextBlocks(overview).Any(text => text.IsVisible && text.Text == "2/2")
                 || FindTextBlock(overview, "1004") is not { IsVisible: true })
@@ -621,7 +621,7 @@ internal static partial class RemoteWindowChecks
             var showProgress = (Button?)browser.FindName("NgOverviewOpenButton") ?? throw new Exception("缺少 NG 标注进度入口");
             if (showProgress.IsVisible || FindTextBlocks(overview).Any(text => text.IsVisible && text.Text.Contains("NG 标注进度")))
                 throw new Exception("进度页应隐藏重复标题和工具栏入口");
-            var returnButton = (Button)browser.FindName("NgOverviewReturnButton");
+            var returnButton = (Button)NgPart(browser, "NgOverviewReturnButton");
             if (returnButton.Content is not System.Windows.Shapes.Path
                 || System.Windows.Automation.AutomationProperties.GetName(returnButton) != "返回文件列表")
                 throw new Exception("返回文件列表应是有辅助名称的图标按钮");
@@ -635,8 +635,8 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("返回文件列表后，进度入口应和标注按钮同样显示图标与短名称");
             showProgress.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !browser.IsBusy && overview.IsVisible);
-            var startInput = (TextBox)browser.FindName("NgStartDate");
-            var overviewMessage = (TextBlock)browser.FindName("NgOverviewMessage");
+            var startInput = (TextBox)NgPart(browser, "NgStartDate");
+            var overviewMessage = (TextBlock)NgPart(browser, "NgOverviewMessage");
             startInput.Text = "2026-11-31";
             var query = FindButtonByContent(overview, "查询") ?? throw new Exception("总览缺少查询入口");
             query.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -660,19 +660,19 @@ internal static partial class RemoteWindowChecks
                 await WaitAsync(() => !browser.IsBusy);
                 if (range.Start != expectedStart || range.End != today.AddDays(1)
                     || startInput.Text != expectedStart.ToString("yyyy-MM-dd")
-                    || ((TextBox)browser.FindName("NgEndDate")).Text != today.ToString("yyyy-MM-dd")
+                    || ((TextBox)NgPart(browser, "NgEndDate")).Text != today.ToString("yyyy-MM-dd")
                     || pendingFilter.IsChecked != true)
                     throw new Exception("日期快捷筛选应立即查询正确范围，并保留标注状态筛选：" + label);
                 if (!System.Windows.Controls.Primitives.Selector.GetIsSelected(preset)
-                    || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)browser.FindName(
+                    || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser,
                         label == "今天" ? "NgLastWeekButton" : "NgTodayButton")))
                     throw new Exception("日期快捷筛选应高亮当前范围，并清除另一项选中态");
                 await FlushAsync(overview);
                 var queryControls = new Control[]
                 {
-                    startInput, (TextBox)browser.FindName("NgEndDate"), query, preset,
-                    (RadioButton)browser.FindName("NgAllFilter"), pendingFilter,
-                    (RadioButton)browser.FindName("NgDoneFilter")
+                    startInput, (TextBox)NgPart(browser, "NgEndDate"), query, preset,
+                    (RadioButton)NgPart(browser, "NgAllFilter"), pendingFilter,
+                    (RadioButton)NgPart(browser, "NgDoneFilter")
                 };
                 if (queryControls.Any(control => Math.Abs(control.ActualHeight - 30) > 0.5))
                     throw new Exception("查询输入框、操作按钮和状态筛选应统一为 30 个逻辑像素高");
@@ -681,8 +681,8 @@ internal static partial class RemoteWindowChecks
             await CheckDatePreset("近 7 天", today.AddDays(-6));
             // 用相对日期，避免写死某天时正好落在「近 7 天」的起始日上（原写法在 2026-11-25 会误判）。
             startInput.Text = today.AddDays(-3).ToString("yyyy-MM-dd");
-            if (System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)browser.FindName("NgTodayButton"))
-                || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)browser.FindName("NgLastWeekButton")))
+            if (System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgTodayButton"))
+                || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgLastWeekButton")))
                 throw new Exception("手动编辑为自定义日期范围后应取消快捷范围高亮");
             Console.WriteLine("通过：机台 NG 总览、按状态筛选、直接提交标注并刷新日期计数");
             Console.WriteLine("通过：通过两个加号新增字典，自动选中新值并刷新下拉选项");

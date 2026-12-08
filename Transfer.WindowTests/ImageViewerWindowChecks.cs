@@ -113,6 +113,17 @@ internal static partial class RemoteWindowChecks
         await WaitAsync(() => percentBox.Text == beforeZoom);
         zoomSlider.Value = 200;
         await WaitAsync(() => percentBox.Text == "200%");
+        void ApplyPercent(string value)
+        {
+            percentBox.Text = value;
+            percentBox.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(imageWindow), 0, Key.Enter)
+                { RoutedEvent = Keyboard.KeyDownEvent });
+        }
+        ApplyPercent("150%");
+        await WaitAsync(() => Math.Abs(zoomSlider.Value - 150) < 0.01);
+        ApplyPercent("NaN");
+        if (percentBox.Text != "150%" || Math.Abs(zoomSlider.Value - 150) > 0.01)
+            throw new Exception("非法缩放输入应恢复当前比例，不能改变图片缩放");
         Console.WriteLine("通过：缩放比例、缩放滑块与全屏按钮");
         nextArrow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await WaitAsync(() => imageWindow.CurrentPath == "late.png" && FindImage(imageWindow)?.Source != null && !nextArrow.IsEnabled && previousArrow.IsEnabled);

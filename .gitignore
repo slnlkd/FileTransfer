@@ -11,3 +11,4 @@ artifacts/
 publish/
 release/
 release-framework/
+RemoteFiles.Client/publishing.json

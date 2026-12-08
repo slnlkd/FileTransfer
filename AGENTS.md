@@ -17,6 +17,7 @@
 - `Local/Annotations` 和 `Local/NgFilter` 是正式编译的 Oracle/NG 业务源码，不是临时目录；JSON 仓储承担无 Oracle 时的回退能力。
 - 采用渐进式 MVVM 和构造函数注入。远程客户端默认依赖在 `Infrastructure/ClientServices.cs` 统一组装，连接和取消由 `ClientSession` 管理。
 - View 负责控件、焦点、鼠标键盘和主题；ViewModel/状态对象负责查询、筛选、分页和异步状态；I/O 服务负责网络、磁盘和数据库。状态对象不持有 Window、DataGrid 或其他控件。
+- NG 进度的日期、筛选、计数、卡片样式与定位归 `NgOverviewView`，复用 `NgProgressViewModel`；浏览器宿主负责连接、网络调用及文件/标注操作。批次事件保留完整路径和会话身份，组件内部控件不注册到宿主 NameScope。
 - 沿用已有 `AnnotationViewModel`、`DirectoryNavigationState`、`NgProgressViewModel` 等边界，不重复实现；不以大量 partial 文件或空转发接口替代职责拆分。
 - 状态对象默认由 UI 上下文串行调用；后台线程不要直接修改绑定集合。重连、切图、取消及关窗后要检查取消令牌和请求身份，拒绝迟到结果。
 - 不为每个类创建接口，不为抽象而增加项目或框架；优先能独立验证的业务边界。协议字符串、兼容入口和原生 COM/WPF 回调不能仅凭文本无调用删除。
@@ -27,7 +28,7 @@
 ## 必须保持的行为
 
 - 标注批次保留完整前缀，`3`、`181_3`、`182_3` 是不同批次；同一批次的同一张图可修改归类、处理方案及备注。
-- 标注表单操作人位于底部，文件名固定占两行，备注标签区域保留六行；备注输入焦点内的左右键用于移动光标。
+- 标注表单操作人位于底部，文件名固定占两行，备注标签区域显示九行；备注输入焦点内的左右键用于移动光标。
 - 616 为用户可见机型名，兼容历史 DS616 路径；报表由服务端 SQL/仓储查询，不能恢复客户端扫描共享目录。
 - 日期范围统计必须以机台、日期、完整批次身份去重与关联，不能合并不同日期的同名批次；SQL 筛选使用绑定参数，服务端与客户端共用相同筛选规则。
 - 报表默认查询昨天；保留单行铺满的筛选区、只选下拉、日期控件、紧凑分页、整行选择与局部文字复制。
@@ -38,6 +39,7 @@
 ## 配置、版本与发布
 
 - `RemoteFiles.Client/publishing.json` 保持在项目下可见，作为本地未跟踪配置，不随构建/更新包分发。独立程序优先读取自身目录配置，`sourceDirectory` 指向源码；没有时兼容读取仓库项目配置。
+- 发布说明以实际 Git 更改为依据，不向客户列源码文件清单；无更改时回退最近提交说明。`Local/release-notes.txt` 草稿仅在首行为 `适用版本: <本次三段版本号>` 时使用正文，不匹配版本或无版本的历史草稿不得自动带入。
 - 更新判断与标题读取客户端自身程序集版本，不能读取测试宿主版本。发布构建的版本参数与项目 Version 可能不同，核对实际程序集及线上清单，不通过关闭更新提示掩盖版本不一致。
 - 当前发布记录在 `artifacts/publish/current-release.json`。再次打开发布窗口继续同一包，只有明确创建新版本才构建；同版本包禁止替换成不同内容。
 - 清理前读取当前发布记录，保留它引用的清单和 ZIP、回滚版本及最新服务端部署包。删除前验证绝对路径位于目标 workspace 内；不能使用宽泛通配删除整个 artifacts。
@@ -70,7 +72,7 @@ dotnet run --project .\Transfer.SmokeTests -c Release --no-build -- --performanc
 dotnet run --project .\Transfer.WindowTests -c Release --no-build -- --suite annotation
 ```
 
-可用专项包括 `state`、`client-services`、`navigation`、`images`、`file-operations`、`annotation-report`、`report-state`、`viewer-state`。增加新分组时同步维护本文。多个窗口测试进程不要并行运行，以免争抢焦点、鼠标和剪贴板。
+可用专项包括 `state`、`client-services`、`navigation`、`images`、`file-operations`、`annotation-report`、`report-state`、`viewer-state`、`ng-overview`。增加新分组时同步维护本文。多个窗口测试进程不要并行运行，以免争抢焦点、鼠标和剪贴板。
 
 ## 验证与交接质量
 

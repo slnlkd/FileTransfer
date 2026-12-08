@@ -79,7 +79,7 @@ public sealed class ImageViewer : Window
     private bool annotationDirty => annotationPanel?.Model.IsDirty == true;
     private bool annotationWriting => annotationPanel?.Model.IsWriting == true;
     private bool imageActionBusy;
-    private bool onlyAnnotated;
+    private bool onlyAnnotated { get => navigation.OnlyAnnotated; set => navigation.OnlyAnnotated = value; }
     private readonly Button previousArrow;
     private readonly Button nextArrow;
     private readonly Border titleBar;
@@ -95,9 +95,7 @@ public sealed class ImageViewer : Window
     private readonly ImageLoadingService imageLoader;
     private readonly ObservableCollection<ImageThumbItem> thumbs = [];
     private readonly ListBox thumbList = new();
-    private readonly Dictionary<string, BitmapSource> thumbCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> thumbLoading = [];
-    private readonly SemaphoreSlim thumbSlots = new(2);
+    private readonly ImageThumbnailService thumbService;
     private readonly System.Windows.Threading.DispatcherTimer thumbScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(15) };
     private ScrollViewer? thumbScrollViewer;
     private double thumbScrollFrom, thumbScrollTo;
@@ -107,9 +105,11 @@ public sealed class ImageViewer : Window
     private bool syncingAnnotation;
     private CancellationTokenSource? loadCancel;
     private int loadVersion;
-    private int index;
-    private double zoom = 1;
-    private bool fitMode = true;
+    private readonly ImageNavigationState navigation;
+    private int index => navigation.CurrentIndex;
+    private readonly ImageZoomState zoomState = new();
+    private double zoom { get => zoomState.Zoom; set => zoomState.SetZoom(value, zoomState.FitMode); }
+    private bool fitMode { get => zoomState.FitMode; set => zoomState.FitMode = value; }
     private bool dragging;
     private bool fullscreen;
     private bool updatingZoom;
@@ -125,13 +125,15 @@ public sealed class ImageViewer : Window
         UseDarkTheme();
         this.client = client;
         imageLoader = new(client.ReadImageAsync);
+        thumbService = new(client.ReadImageAsync);
         this.annotation = annotation;
         // 标注模式保持传入顺序（与文件列表一致）；普通查看按创建时间排序。
         this.images = annotation is null
             ? images.OrderBy(e => e.CreatedUtc).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray()
             : images.ToArray();
-        index = Array.FindIndex(this.images, e => e.Path == selected);
-        if (index < 0) throw new IOException("图片已从目录移除，请刷新后重试");
+        int initialIndex = Array.FindIndex(this.images, e => e.Path == selected);
+        if (initialIndex < 0) throw new IOException("图片已从目录移除，请刷新后重试");
+        navigation = new ImageNavigationState(this.images, initialIndex);
         for (int i = 0; i < this.images.Length; i++)
         {
             var thumb = new ImageThumbItem(i, this.images[i], i + 1);
@@ -171,16 +173,16 @@ public sealed class ImageViewer : Window
         sizeText.Foreground = infoBrush;
         titleText.Foreground = Foreground;
         stageMessage.Foreground = stageText;
-        previousArrow = CreateArrow(false, "上一张", HorizontalAlignment.Left);
-        nextArrow = CreateArrow(true, "下一张", HorizontalAlignment.Right);
+        previousArrow = ImageViewerChrome.CreateArrow(false, "上一张", HorizontalAlignment.Left, SetArrowVisual);
+        nextArrow = ImageViewerChrome.CreateArrow(true, "下一张", HorizontalAlignment.Right, SetArrowVisual);
 
         var panel = new DockPanel();
 
         // 等宽的左右区域让文件名始终以整个窗口为中心。
         var titleButtons = new StackPanel { Orientation = Orientation.Horizontal };
-        var minimize = CreateTitleButton("IconMinimizeGeometry", "最小化");
-        var maximize = CreateTitleButton("IconMaximizeGeometry", "最大化 / 还原");
-        var close = CreateTitleButton("IconCloseGeometry", "关闭", "ViewerCloseButton");
+        var minimize = ImageViewerChrome.CreateTitleButton(this, "IconMinimizeGeometry", "最小化");
+        var maximize = ImageViewerChrome.CreateTitleButton(this, "IconMaximizeGeometry", "最大化 / 还原");
+        var close = ImageViewerChrome.CreateTitleButton(this, "IconCloseGeometry", "关闭", "ViewerCloseButton");
         foreach (var button in new[] { minimize, maximize, close })
         {
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
@@ -241,7 +243,7 @@ public sealed class ImageViewer : Window
         stage.Children.Add(stageMessage);
         stage.Children.Add(previousArrow);
         stage.Children.Add(nextArrow);
-        stage.ContextMenu = BuildImageContextMenu();
+        stage.ContextMenu = ImageViewerChrome.BuildContextMenu(this, () => images[index], () => image.Source is not null && !imageActionBusy, CopyImageAsync);
         stage.PreviewMouseRightButtonDown += (_, _) => { if (annotation is not null) stage.Focus(); };
         canvas.SizeChanged += (_, _) => { if (fitMode) FitToWindow(); else UpdateCursor(); };
         stage.MouseMove += Stage_MouseMove;
@@ -280,8 +282,8 @@ public sealed class ImageViewer : Window
         var thumbPanel = new FrameworkElementFactory(typeof(VirtualizingStackPanel));
         thumbPanel.SetValue(VirtualizingStackPanel.OrientationProperty, Orientation.Horizontal);
         thumbList.ItemsPanel = new ItemsPanelTemplate(thumbPanel);
-        thumbList.ItemTemplate = BuildThumbTemplate();
-        thumbList.ItemContainerStyle = BuildThumbItemStyle();
+        thumbList.ItemTemplate = ImageViewerTemplates.BuildThumbTemplate();
+        thumbList.ItemContainerStyle = ImageViewerTemplates.BuildThumbItemStyle(this);
         if (ThemeStyle("ThumbnailScrollBarStyle") is { } thumbScrollStyle)
             thumbList.Resources.Add(typeof(ScrollBar), thumbScrollStyle);
         thumbList.PreviewMouseDown += (_, _) => thumbScrollTimer.Stop();
@@ -298,21 +300,21 @@ public sealed class ImageViewer : Window
         DockPanel.SetDock(thumbBar, Dock.Bottom);
 
         // 状态栏：左侧缩略图开关 + 图片信息；右侧缩放控件。
-        thumbToggle = CreateIconButton("IconFilmstripGeometry", "显示缩略图", out _);
+        thumbToggle = ImageViewerChrome.CreateIconButton(this, "IconFilmstripGeometry", "显示缩略图", out _);
         thumbToggle.Width = 30;
         thumbToggle.Height = 30;
         thumbToggle.Click += (_, _) => ToggleThumbnails();
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(thumbToggle);
-        infoPanel.Children.Add(CreateInfoSeparator());
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoSeparator(this));
         infoPanel.Children.Add(formatText);
-        infoPanel.Children.Add(CreateInfoSeparator());
-        infoPanel.Children.Add(CreateInfoIcon("IconDimensionsGeometry"));
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoSeparator(this));
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoIcon(this, "IconDimensionsGeometry"));
         infoPanel.Children.Add(dimensionText);
-        infoPanel.Children.Add(CreateInfoSeparator());
-        infoPanel.Children.Add(CreateInfoIcon("IconSizeGeometry"));
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoSeparator(this));
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoIcon(this, "IconSizeGeometry"));
         infoPanel.Children.Add(sizeText);
-        infoPanel.Children.Add(CreateInfoSeparator());
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoSeparator(this));
         pixelPosition.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
         pixelNumbers.SetResourceReference(System.Windows.Documents.Run.ForegroundProperty, "AccentBrush");
         pixelPosition.Inlines.Add(pixelNumbers);
@@ -321,7 +323,7 @@ public sealed class ImageViewer : Window
         infoPanel.Children.Add(pixelPosition);
         left.Children.Add(infoPanel);
 
-        actualSizeButton = CreateIconButton("IconActualSizeGeometry", "缩放到实际大小 (100%)", out var actualSizeGlyph);
+        actualSizeButton = ImageViewerChrome.CreateIconButton(this, "IconActualSizeGeometry", "缩放到实际大小 (100%)", out var actualSizeGlyph);
         actualSizeIcon = actualSizeGlyph;
         actualSizeButton.Click += (_, _) => ToggleActualSize();
 
@@ -333,16 +335,16 @@ public sealed class ImageViewer : Window
         percentBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; ApplyPercentText(); } };
         percentBox.LostFocus += (_, _) => UpdateZoomUi();
         percentBox.GotKeyboardFocus += (_, _) => percentBox.SelectAll();
-        var percentArrow = CreateIconButton("IconChevronGeometry", "选择缩放比例", out _);
+        var percentArrow = ImageViewerChrome.CreateIconButton(this, "IconChevronGeometry", "选择缩放比例", out _);
         percentArrow.Width = 22;
         percentArrow.Click += (_, _) => ShowZoomPresets(percentArrow);
         var percentPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         percentPanel.Children.Add(percentBox);
         percentPanel.Children.Add(percentArrow);
 
-        var zoomOut = CreateIconButton("IconZoomOutGeometry", "缩小 (Ctrl+-)", out _);
+        var zoomOut = ImageViewerChrome.CreateIconButton(this, "IconZoomOutGeometry", "缩小 (Ctrl+-)", out _);
         zoomOut.Click += (_, _) => ZoomAtCenter(zoom / 1.15);
-        var zoomIn = CreateIconButton("IconZoomInGeometry", "放大 (Ctrl++)", out _);
+        var zoomIn = ImageViewerChrome.CreateIconButton(this, "IconZoomInGeometry", "放大 (Ctrl++)", out _);
         zoomIn.Click += (_, _) => ZoomAtCenter(zoom * 1.15);
         zoomSlider.Width = 110;
         zoomSlider.Height = 20;
@@ -352,7 +354,7 @@ public sealed class ImageViewer : Window
         zoomSlider.VerticalAlignment = VerticalAlignment.Center;
         zoomSlider.ToolTip = "拖动调整缩放";
         zoomSlider.ValueChanged += (_, e) => { if (!updatingZoom) ZoomAtCenter(e.NewValue / 100d, animate: false); };
-        fullscreenButton = CreateIconButton("IconExpandGeometry", "全屏 (F11)", out var fullscreenGlyph);
+        fullscreenButton = ImageViewerChrome.CreateIconButton(this, "IconExpandGeometry", "全屏 (F11)", out var fullscreenGlyph);
         fullscreenIcon = fullscreenGlyph;
         fullscreenButton.Click += (_, _) => ToggleFullscreen();
 
@@ -413,7 +415,21 @@ public sealed class ImageViewer : Window
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320), MinWidth = 260, MaxWidth = 420 });
             var panelLine = ThemeBrush("HairlineBrush", Color.FromRgb(0x2C, 0x31, 0x37));
-            columns.Children.Add(BuildAnnotationList(surface, panelLine, muted, listColumn));
+            var sidebar = new ImageAnnotationSidebar(this, thumbs, surface, panelLine, muted, listColumn);
+            annotationList = sidebar.List;
+            annotationList.SelectionChanged += async (_, _) =>
+            {
+                if (syncingAnnotation || annotationList.SelectedItem is not ImageThumbItem item) return;
+                await MoveToAsync(item.Index);
+                annotationList.ScrollIntoView(item);
+            };
+            annotationList.ItemContainerGenerator.StatusChanged += (_, _) =>
+            {
+                if (annotationList.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated) LoadAnnotationThumbs();
+            };
+            annotationList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => LoadAnnotationThumbs()));
+            sidebar.OnlyAnnotatedChanged += async (_, _) => await ApplyAnnotationFilterAsync(sidebar);
+            columns.Children.Add(sidebar.View);
             panel.Margin = new Thickness(8, 0, 0, 0);
             Grid.SetColumn(panel, 1);
             columns.Children.Add(panel);
@@ -506,33 +522,8 @@ public sealed class ImageViewer : Window
             else if (ctrl && e.Key is Key.OemMinus or Key.Subtract) { e.Handled = true; ZoomAtCenter(zoom / 1.15); }
         };
         Closing += (_, e) => { e.Cancel = annotationWriting || !ConfirmDiscard("关闭窗口"); };
-        Closed += (_, _) => { lifetime.Cancel(); loadCancel?.Cancel(); imageLoader.Dispose(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
+        Closed += (_, _) => { lifetime.Cancel(); loadCancel?.Cancel(); imageLoader.Dispose(); thumbService.Dispose(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
         UpdateZoomUi();
-    }
-
-    private ContextMenu BuildImageContextMenu()
-    {
-        var menu = new ContextMenu { MinWidth = 220 };
-        RemoteEntry? target = null;
-        MenuItem Item(string text, string geometry)
-        {
-            var glyph = new System.Windows.Shapes.Path { Data = (Geometry)FindResource(geometry), Style = ThemeStyle("IconGlyph") };
-            glyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "InkBrush");
-            return new MenuItem
-            {
-                Header = text, Icon = glyph, MinHeight = (double)FindResource("ToolbarControlHeight")
-            };
-        }
-        var copy = Item("复制", "IconRestoreGeometry");
-        copy.InputGestureText = "Ctrl+C";
-        menu.Items.Add(copy);
-        copy.Click += async (_, _) => await CopyImageAsync(target ?? images[index]);
-        menu.Opened += (_, _) =>
-        {
-            target = images[index];
-            copy.IsEnabled = image.Source is not null && !imageActionBusy;
-        };
-        return menu;
     }
 
     private async Task CopyImageAsync(RemoteEntry entry)
@@ -542,26 +533,7 @@ public sealed class ImageViewer : Window
         Toast.Show(this, "正在准备 " + entry.Name, ToastKind.Info, 1200);
         try
         {
-            string file = await PrepareImageFileAsync(entry, lifetime.Token);
-            var bitmap = await Task.Run(() =>
-            {
-                using var stream = File.OpenRead(file);
-                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                // 独立像素源可由 WPF 正确序列化为剪贴板 DIB，避免解码帧延迟导出失败。
-                var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
-                int stride = checked(converted.PixelWidth * 4);
-                var pixels = new byte[checked(stride * converted.PixelHeight)];
-                converted.CopyPixels(pixels, stride, 0);
-                var result = BitmapSource.Create(converted.PixelWidth, converted.PixelHeight,
-                    converted.DpiX, converted.DpiY, PixelFormats.Bgra32, null, pixels, stride);
-                result.Freeze();
-                return result;
-            }, lifetime.Token);
-            lifetime.Token.ThrowIfCancellationRequested();
-            var data = new DataObject();
-            data.SetImage(bitmap);
-            data.SetFileDropList(new StringCollection { file });
-            Clipboard.SetDataObject(data, true);
+            await ImageClipboardHelper.CopyImageAsync(client, entry, lifetime.Token);
             Toast.Show(this, "已复制 " + entry.Name, ToastKind.Success);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -573,239 +545,24 @@ public sealed class ImageViewer : Window
         finally { imageActionBusy = false; }
     }
 
-    private async Task<string> PrepareImageFileAsync(RemoteEntry entry, CancellationToken ct)
-    {
-        string root = Path.Combine(AppContext.BaseDirectory, "ImageCache");
-        Directory.CreateDirectory(root);
-        foreach (string directory in Directory.GetDirectories(root))
-        {
-            try
-            {
-                if (!Path.GetFullPath(directory).StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                    || (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) continue;
-                if (Directory.GetLastWriteTimeUtc(directory) < DateTime.UtcNow.AddDays(-7)) Directory.Delete(directory, true);
-            }
-            catch (Exception ex) { Log.Debug(ex, "清理旧图片缓存失败；路径 {ImageCache}", directory); }
-        }
-        string session = Path.Combine(root, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(session);
-        string file = Path.Combine(session, Path.GetFileName(entry.Name));
-        await client.DownloadFileAsync(entry.Path, file, ct: ct);
-        ct.ThrowIfCancellationRequested();
-        return file;
-    }
-
     // ---------------- 标注模式：左栏图片列表 + 右栏标注面板 ----------------
 
-    private Border BuildAnnotationList(Brush surface, Brush line, Brush muted, ColumnDefinition column)
+    private async Task ApplyAnnotationFilterAsync(ImageAnnotationSidebar sidebar)
     {
-        var visibleImages = new ListCollectionView(thumbs);
-        var list = new ListBox
+        if (annotationWriting) { sidebar.RestoreFilter(onlyAnnotated); return; }
+        bool enabled = sidebar.OnlyAnnotated;
+        var first = enabled && !thumbs[index].Annotated ? thumbs.FirstOrDefault(item => item.Annotated) : null;
+        if (first is not null && !ConfirmDiscard("切图")) { sidebar.RestoreFilter(onlyAnnotated); return; }
+        onlyAnnotated = enabled;
+        syncingAnnotation = true;
+        try { sidebar.ApplyFilter(enabled); }
+        finally { syncingAnnotation = false; }
+        if (first is not null)
         {
-            ItemsSource = visibleImages,
-            IsSynchronizedWithCurrentItem = false,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 2, 6, 6),
-            ItemTemplate = BuildAnnotationItemTemplate(),
-            ItemContainerStyle = BuildAnnotationItemStyle()
-        };
-        VirtualizingPanel.SetIsVirtualizing(list, true);
-        VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-        list.SelectionChanged += async (_, _) =>
-        {
-            if (syncingAnnotation || list.SelectedItem is not ImageThumbItem item) return;
-            await MoveToAsync(item.Index);
-            list.ScrollIntoView(item);
-        };
-        list.ItemContainerGenerator.StatusChanged += (_, _) =>
-        {
-            if (list.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated) LoadAnnotationThumbs();
-        };
-        list.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => LoadAnnotationThumbs()));
-        annotationList = list;
-
-        var head = new Grid { Height = 42 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = new TextBlock
-        {
-            Text = "图片列表",
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        title.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
-        int annotatedCount = thumbs.Count(item => item.Annotated);
-        var count = new TextBlock
-        {
-            Text = $"已标注 {annotatedCount} / {thumbs.Count} 张",
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-            Foreground = muted
-        };
-        if (annotatedCount > 0)
-            count.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
-        head.Children.Add(title);
-        Grid.SetColumn(count, 1);
-        head.Children.Add(count);
-        var toggle = CreateIconButton("IconChevronGeometry", "折叠图片列表", out var chevron);
-        toggle.Margin = new Thickness(0, 0, 4, 0);
-        chevron.RenderTransformOrigin = new Point(0.5, 0.5);
-        var rotation = new RotateTransform(90);
-        GridLength expandedWidth = column.Width;
-        chevron.RenderTransform = rotation;
-        var filter = new CheckBox { Content = "仅看已标注", Margin = new Thickness(12, 0, 12, 8) };
-        var empty = new TextBlock
-        {
-            Text = "本批次暂无已标注图片",
-            Foreground = muted,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(12, 8, 12, 0),
-            Visibility = Visibility.Collapsed
-        };
-        filter.Click += async (_, _) =>
-        {
-            if (annotationWriting)
-            {
-                filter.IsChecked = onlyAnnotated;
-                return;
-            }
-            bool enabled = filter.IsChecked == true;
-            var firstAnnotated = enabled && !thumbs[index].Annotated ? thumbs.FirstOrDefault(item => item.Annotated) : null;
-            if (firstAnnotated is not null && !ConfirmDiscard("切图"))
-            {
-                filter.IsChecked = onlyAnnotated;
-                return;
-            }
-            onlyAnnotated = enabled;
-            syncingAnnotation = true;
-            try { visibleImages.Filter = enabled ? item => ((ImageThumbItem)item).Annotated : null; }
-            finally { syncingAnnotation = false; }
-            empty.Visibility = visibleImages.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-            if (firstAnnotated is not null)
-            {
-                index = firstAnnotated.Index;
-                await ShowCurrentAsync();
-            }
-            else
-            {
-                SyncAnnotationSelection();
-                UpdateNavigationArrows();
-            }
-        };
-        System.Windows.Automation.AutomationProperties.SetName(toggle, "折叠图片列表");
-        toggle.Click += (_, _) =>
-        {
-            bool expand = list.Visibility == Visibility.Collapsed;
-            column.Width = expand ? expandedWidth : new GridLength(40);
-            list.Visibility = title.Visibility = count.Visibility = filter.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
-            empty.Visibility = expand && visibleImages.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-            rotation.Angle = expand ? 90 : -90;
-            string action = expand ? "折叠图片列表" : "展开图片列表";
-            toggle.ToolTip = action;
-            System.Windows.Automation.AutomationProperties.SetName(toggle, action);
-            if (expand && list.SelectedItem is { } selected) list.ScrollIntoView(selected);
-        };
-        Grid.SetColumn(toggle, 2);
-        head.Children.Add(toggle);
-
-        var root = new DockPanel();
-        DockPanel.SetDock(head, Dock.Top);
-        DockPanel.SetDock(filter, Dock.Top);
-        DockPanel.SetDock(empty, Dock.Top);
-        root.Children.Add(head);
-        root.Children.Add(filter);
-        root.Children.Add(empty);
-        root.Children.Add(list);
-        return new Border { Background = surface, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = (CornerRadius)FindResource("PanelCornerRadius"), Child = root };
-    }
-
-    private DataTemplate BuildAnnotationItemTemplate()
-    {
-        var root = new FrameworkElementFactory(typeof(DockPanel));
-        root.SetValue(FrameworkElement.HeightProperty, 56.0);
-
-        var thumb = new FrameworkElementFactory(typeof(Border));
-        thumb.SetValue(Border.WidthProperty, 40.0);
-        thumb.SetValue(Border.HeightProperty, 40.0);
-        thumb.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
-        thumb.SetValue(Border.MarginProperty, new Thickness(4, 0, 8, 0));
-        thumb.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
-        thumb.SetValue(DockPanel.DockProperty, Dock.Left);
-        thumb.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x2A, 0x30, 0x36)));
-        thumb.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x36, 0x3C, 0x43)));
-        thumb.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        var image = new FrameworkElementFactory(typeof(Image));
-        image.SetValue(Image.StretchProperty, Stretch.UniformToFill);
-        image.SetBinding(Image.SourceProperty, new Binding(nameof(ImageThumbItem.Thumbnail)));
-        thumb.AppendChild(image);
-        root.AppendChild(thumb);
-
-        var badge = new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));
-        badge.SetValue(FrameworkElement.WidthProperty, 6.0);
-        badge.SetValue(FrameworkElement.HeightProperty, 6.0);
-        badge.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 10, 0));
-        badge.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        badge.SetValue(DockPanel.DockProperty, Dock.Right);
-        badge.SetValue(System.Windows.Shapes.Shape.FillProperty, new SolidColorBrush(Color.FromRgb(0x2E, 0x9E, 0x5B)));
-        badge.SetValue(ToolTipService.ToolTipProperty, "已标注");
-        badge.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(ImageThumbItem.BadgeVisibility)));
-        root.AppendChild(badge);
-
-        var stack = new FrameworkElementFactory(typeof(StackPanel));
-        stack.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        stack.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 6, 0));
-        var caption = new FrameworkElementFactory(typeof(TextBlock), "ImageCaption");
-        caption.SetValue(TextBlock.FontSizeProperty, 11.0);
-        caption.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
-        caption.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
-        caption.SetBinding(TextBlock.TextProperty, new Binding(nameof(ImageThumbItem.Caption)));
-        caption.SetBinding(ToolTipService.ToolTipProperty, new Binding(nameof(ImageThumbItem.Caption)));
-        stack.AppendChild(caption);
-        var detail = new FrameworkElementFactory(typeof(TextBlock));
-        detail.SetValue(TextBlock.FontSizeProperty, 10.0);
-        detail.SetValue(TextBlock.MarginProperty, new Thickness(0, 2, 0, 0));
-        detail.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
-        detail.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0x7D, 0x86, 0x8F)));
-        detail.SetBinding(TextBlock.TextProperty, new Binding(nameof(ImageThumbItem.Detail)));
-        stack.AppendChild(detail);
-        root.AppendChild(stack);
-
-        var template = new DataTemplate { VisualTree = root };
-        var annotated = new DataTrigger { Binding = new Binding(nameof(ImageThumbItem.Annotated)), Value = true };
-        annotated.Setters.Add(new Setter(TextBlock.ForegroundProperty, ThemeBrush("SuccessBrush", Color.FromRgb(0x4C, 0xC3, 0x8A)), "ImageCaption"));
-        template.Triggers.Add(annotated);
-        return template;
-    }
-
-    private Style BuildAnnotationItemStyle()
-    {
-        var border = new FrameworkElementFactory(typeof(Border), "Bd");
-        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
-        border.SetValue(Border.BorderThicknessProperty, new Thickness(2, 0, 0, 0));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-        border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-        var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = border };
-        var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-        var hover = new Trigger { Property = ListBoxItem.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, ThemeBrush("HoverOverlayBrush", Colors.Transparent), "Bd"));
-        template.Triggers.Add(hover);
-        selected.Setters.Add(new Setter(Border.BackgroundProperty, ThemeBrush("AccentSoftBrush", Colors.Transparent), "Bd"));
-        selected.Setters.Add(new Setter(Border.BorderBrushProperty, ThemeBrush("AccentBrush", Colors.SteelBlue), "Bd"));
-        template.Triggers.Add(selected);
-        var style = new Style(typeof(ListBoxItem));
-        style.Setters.Add(new Setter(Control.TemplateProperty, template));
-        style.Setters.Add(new Setter(Control.MarginProperty, new Thickness(2, 1, 2, 1)));
-        style.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
-        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
-        return style;
+            navigation.TrySetIndex(first.Index);
+            await ShowCurrentAsync();
+        }
+        else { SyncAnnotationSelection(); UpdateNavigationArrows(); }
     }
 
     private Task LoadAnnotationDictionaryAsync() => annotationPanel?.LoadAsync() ?? Task.CompletedTask;
@@ -846,166 +603,6 @@ public sealed class ImageViewer : Window
         {
             Source = new Uri($"pack://application:,,,/{assembly};component/Theme/Controls.xaml", UriKind.Absolute)
         });
-    }
-
-    private Button CreateTitleButton(string geometryKey, string tooltip, string styleKey = "ViewerCaptionButton")
-    {
-        var icon = new System.Windows.Shapes.Path
-        {
-            Data = (Geometry)FindResource(geometryKey),
-            Style = ThemeStyle("IconGlyph"),
-            SnapsToDevicePixels = true
-        };
-        var button = new Button
-        {
-            Content = icon,
-            ToolTip = tooltip,
-            Style = ThemeStyle(styleKey)
-        };
-        System.Windows.Automation.AutomationProperties.SetName(button, tooltip);
-        return button;
-    }
-
-    private Button CreateIconButton(string geometryKey, string tooltip, out System.Windows.Shapes.Path icon)
-    {
-        icon = new System.Windows.Shapes.Path
-        {
-            Data = (Geometry)FindResource(geometryKey),
-            Style = ThemeStyle("IconGlyph"),
-            SnapsToDevicePixels = true
-        };
-        var button = new Button
-        {
-            Content = icon,
-            ToolTip = tooltip,
-            Foreground = ThemeBrush("InkBrush", Color.FromRgb(0xE7, 0xE9, 0xEC))
-        };
-        var style = ThemeStyle("IconButton");
-        if (style is not null) button.Style = style;
-        return button;
-    }
-
-    private Border CreateInfoSeparator() => new()
-    {
-        Width = 1,
-        Height = 14,
-        Margin = new Thickness(8, 0, 8, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-        Background = ThemeBrush("LineBrush", Color.FromRgb(0x36, 0x3C, 0x43))
-    };
-
-    private System.Windows.Shapes.Path CreateInfoIcon(string geometryKey) => new()
-    {
-        Data = (Geometry)FindResource(geometryKey),
-        Style = ThemeStyle("SmallIconGlyph"),
-        Stroke = ThemeBrush("InkBrush", Color.FromRgb(0xE7, 0xE9, 0xEC)),
-        Margin = new Thickness(0, 0, 4, 0),
-        VerticalAlignment = VerticalAlignment.Center
-    };
-
-    private Button CreateArrow(bool right, string caption, HorizontalAlignment alignment)
-    {
-        // 用同色描边 + 圆角连接，把三角的三个尖角磨圆。
-        var triangle = new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse(right ? "M0,0 L9,7 L0,14 Z" : "M9,0 L0,7 L9,14 Z"),
-            Fill = new SolidColorBrush(Color.FromRgb(0xE4, 0xE6, 0xE8)),
-            Stroke = new SolidColorBrush(Color.FromRgb(0xE4, 0xE6, 0xE8)),
-            StrokeThickness = 2.5,
-            StrokeLineJoin = PenLineJoin.Round,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 9,
-            Height = 14,
-            Stretch = Stretch.Fill,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            SnapsToDevicePixels = true
-        };
-        var pill = new Border
-        {
-            Width = 26,
-            Height = 68,
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(0xD8, 0x32, 0x36, 0x3A)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = new ScaleTransform(1, 1),
-            Child = triangle
-        };
-        // 指针在箭头上停留约 0.8 秒后才浮出“上一张/下一张”，和 Windows 照片一致放在胶囊正下方。
-        var label = new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 6, 0, 0),
-            Opacity = 0,
-            IsHitTestVisible = false,
-            Child = new TextBlock
-            {
-                Text = caption,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(0xA9, 0xAF, 0xB6)),
-                HorizontalAlignment = HorizontalAlignment.Center
-            }
-        };
-        var content = new StackPanel
-        {
-            Orientation = Orientation.Vertical,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Margin = new Thickness(right ? 0 : 8, 0, right ? 8 : 0, 0)
-        };
-        content.Children.Add(pill);
-        content.Children.Add(label);
-        // 可见按钮很小，但热区覆盖整条边缘并贯通整个高度，和 Windows 照片一致。
-        var button = new Button
-        {
-            Content = content,
-            Width = 124,
-            HorizontalAlignment = alignment,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            Opacity = 0,
-            Cursor = Cursors.Hand,
-            Focusable = false,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch
-        };
-        var template = new ControlTemplate(typeof(Button));
-        template.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
-        button.Template = template;
-        System.Windows.Automation.AutomationProperties.SetName(button, right ? "下一张图片" : "上一张图片");
-
-        var scale = (ScaleTransform)pill.RenderTransform;
-        void Press(bool down)
-        {
-            var duration = TimeSpan.FromMilliseconds(down ? 70 : 140);
-            var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(down ? 0.9 : 1, duration) { EasingFunction = ease });
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(down ? 0.9 : 1, duration) { EasingFunction = ease });
-        }
-        static void Fade(UIElement element, double to, int milliseconds)
-            => element.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(milliseconds)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
-        var labelDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
-        labelDelay.Tick += (_, _) => { labelDelay.Stop(); Fade(label, 1, 120); };
-        button.MouseEnter += (_, _) =>
-        {
-            if (!button.IsEnabled) return;
-            SetArrowVisual(button, 1, 90);
-            labelDelay.Start();
-        };
-        button.MouseLeave += (_, _) =>
-        {
-            labelDelay.Stop();
-            Fade(label, 0, 100);
-            Press(false);
-        };
-        button.PreviewMouseLeftButtonDown += (_, _) => Press(true);
-        button.PreviewMouseLeftButtonUp += (_, _) => Press(false);
-        return button;
     }
 
     // 指针在图片区域内就保持两侧箭头可见：靠近边缘提亮到实体，离开窗口 0.9 秒后淡出。
@@ -1090,8 +687,7 @@ public sealed class ImageViewer : Window
 
     private void ApplyPercentText()
     {
-        string text = percentBox.Text.Trim().TrimEnd('%', ' ');
-        if (double.TryParse(text, out double percent)) { fitMode = false; ZoomAtCenter(Math.Clamp(percent, 5, 800) / 100d); }
+        if (ImageZoomState.TryParsePercent(percentBox.Text, out double target)) { fitMode = false; ZoomAtCenter(target); }
         else UpdateZoomUi();
     }
 
@@ -1101,7 +697,7 @@ public sealed class ImageViewer : Window
         try
         {
             int percent = (int)Math.Round(zoom * 100);
-            if (!percentBox.IsKeyboardFocused) percentBox.Text = percent + "%";
+            if (!percentBox.IsKeyboardFocused) percentBox.Text = zoomState.FormatPercent();
             zoomSlider.Value = Math.Clamp(percent, 10, 800);
             // 实际大小/适应窗口可来回切换，按钮始终可点，不因到达 100% 而禁用。
             bool atActual = Math.Abs(zoom - 1) < 0.01;
@@ -1114,7 +710,7 @@ public sealed class ImageViewer : Window
     private void SetZoom(double value, bool center)
     {
         ClearZoomAnimations();
-        zoom = Math.Clamp(value, 0.05, 8);
+        zoom = ImageZoomState.Clamp(value);
         scale.ScaleX = scale.ScaleY = zoom;
         if (center) CenterImage();
         UpdateZoomUi();
@@ -1148,8 +744,7 @@ public sealed class ImageViewer : Window
         if (image.Source is not BitmapSource bitmap || canvas.ActualWidth <= 0 || canvas.ActualHeight <= 0) return 1;
         const double sideInset = 3;
         double availableWidth = canvas.ActualWidth - 2 * sideInset;
-        double fit = Math.Min(availableWidth / bitmap.PixelWidth, canvas.ActualHeight / bitmap.PixelHeight);
-        return Math.Clamp(Math.Min(fit, 1.0), 0.05, 8);
+        return ImageZoomState.CalculateFitZoom(availableWidth, canvas.ActualHeight, bitmap.PixelWidth, bitmap.PixelHeight);
     }
 
     private void FitToWindow()
@@ -1164,7 +759,7 @@ public sealed class ImageViewer : Window
     private void ZoomAt(Point anchor, double value, bool animate = true)
     {
         if (image.Source is null) return;
-        double target = Math.Clamp(value, 0.05, 8);
+        double target = ImageZoomState.Clamp(value);
         if (Math.Abs(target - zoom) < 0.0001) return;
         // 用当前实际渲染值（可能正在动画中）计算锚点，连续滚轮不会跳变。
         double current = scale.ScaleX;
@@ -1289,18 +884,13 @@ public sealed class ImageViewer : Window
         if (target >= 0) await MoveToAsync(target);
     }
 
-    private int FindAdjacentImage(int direction)
-    {
-        if (direction == 0) return -1;
-        for (int target = index + direction; target >= 0 && target < images.Length; target += Math.Sign(direction))
-            if (!onlyAnnotated || thumbs[target].Annotated) return target;
-        return -1;
-    }
+    private int FindAdjacentImage(int direction) =>
+        navigation.FindAdjacentIndex(direction, target => thumbs[target].Annotated);
 
     private void UpdateNavigationArrows()
     {
-        previousArrow.IsEnabled = FindAdjacentImage(-1) >= 0;
-        nextArrow.IsEnabled = FindAdjacentImage(1) >= 0;
+        previousArrow.IsEnabled = navigation.CanMovePrevious(target => thumbs[target].Annotated);
+        nextArrow.IsEnabled = navigation.CanMoveNext(target => thumbs[target].Annotated);
         if (!previousArrow.IsEnabled) SetArrowVisual(previousArrow, 0, 0);
         if (!nextArrow.IsEnabled) SetArrowVisual(nextArrow, 0, 0);
     }
@@ -1311,7 +901,7 @@ public sealed class ImageViewer : Window
         if (target < 0 || target >= images.Length) return;
         if (target == index) { SyncThumbSelection(); return; }
         if (!ConfirmDiscard("切图")) { SyncAnnotationSelection(); SyncThumbSelection(); return; }
-        index = target;
+        if (!navigation.TrySetIndex(target)) return;
         await ShowCurrentAsync();
     }
 
@@ -1411,13 +1001,13 @@ public sealed class ImageViewer : Window
         if (item.Thumbnail is not null) return;
         if (imageLoader.TryGetCached(item.Path, out var full))
         {
-            var thumb = CreateThumb(full);
-            thumbCache[item.Path] = thumb;
+            var thumb = ImageThumbnailService.CreateThumb(full);
+            thumbService.SetCached(item.Path, thumb);
             item.Thumbnail = thumb;
             return;
         }
-        if (thumbCache.TryGetValue(item.Path, out var cached)) { item.Thumbnail = cached; return; }
-        if (!thumbLoading.Add(item.Path)) return;
+        if (thumbService.TryGetCached(item.Path, out var cached)) { item.Thumbnail = cached; return; }
+        if (!thumbService.TryBeginLoad(item.Path)) return;
         item.Failed = false;
         _ = LoadThumbAsync(item);
     }
@@ -1426,104 +1016,10 @@ public sealed class ImageViewer : Window
     {
         try
         {
-            await thumbSlots.WaitAsync(lifetime.Token);
-            try
-            {
-                if (item.Thumbnail is not null) return;
-                byte[] bytes = await client.ReadImageAsync(item.Path, lifetime.Token);
-                var bitmap = await Task.Run(() => DecodeThumb(bytes), lifetime.Token);
-                if (lifetime.IsCancellationRequested) return;
-                thumbCache[item.Path] = bitmap;
-                item.Thumbnail = bitmap;
-            }
-            finally { thumbSlots.Release(); }
+            var bitmap = await thumbService.LoadAsync(item.Path);
+            if (bitmap is not null) item.Thumbnail = bitmap;
         }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { Log.Debug(ex, "缩略图加载失败；路径 {Path}", item.Path); item.Failed = true; }
-        finally { thumbLoading.Remove(item.Path); }
-    }
-
-    private static BitmapSource DecodeThumb(byte[] bytes)
-    {
-        using var stream = new MemoryStream(bytes, writable: false);
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.DecodePixelWidth = 160;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        bitmap.Freeze();
-        return bitmap;
-    }
-
-    private static BitmapSource CreateThumb(BitmapSource source)
-    {
-        double scale = Math.Min(1d, 160d / Math.Max(1, source.PixelWidth));
-        var transformed = new TransformedBitmap(source, new ScaleTransform(scale, scale));
-        transformed.Freeze();
-        return transformed;
-    }
-
-    private static DataTemplate BuildThumbTemplate()
-    {
-        var grid = new FrameworkElementFactory(typeof(Grid));
-        grid.SetValue(FrameworkElement.WidthProperty, 104.0);
-        grid.SetValue(FrameworkElement.HeightProperty, 64.0);
-        grid.SetValue(Panel.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x12, 0x15, 0x18)));
-        grid.SetBinding(FrameworkElement.ToolTipProperty, new Binding(nameof(ImageThumbItem.Tip)));
-        var image = new FrameworkElementFactory(typeof(Image));
-        image.SetValue(Image.StretchProperty, Stretch.Uniform);
-        image.SetBinding(Image.SourceProperty, new Binding(nameof(ImageThumbItem.Thumbnail)));
-        grid.AppendChild(image);
-        var placeholder = new FrameworkElementFactory(typeof(TextBlock), "Placeholder");
-        placeholder.SetValue(TextBlock.TextProperty, "…");
-        placeholder.SetValue(TextBlock.FontSizeProperty, 16.0);
-        placeholder.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x78)));
-        placeholder.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        placeholder.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        placeholder.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
-        grid.AppendChild(placeholder);
-        var failed = new FrameworkElementFactory(typeof(TextBlock), "Failed");
-        failed.SetValue(TextBlock.TextProperty, "×");
-        failed.SetValue(TextBlock.FontSizeProperty, 14.0);
-        failed.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0xE8, 0x6A, 0x5E)));
-        failed.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
-        failed.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);
-        failed.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 2, 0, 0));
-        failed.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
-        grid.AppendChild(failed);
-        var template = new DataTemplate { VisualTree = grid };
-        var noThumb = new DataTrigger { Binding = new Binding(nameof(ImageThumbItem.HasThumbnail)), Value = false };
-        noThumb.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Placeholder"));
-        template.Triggers.Add(noThumb);
-        var isFailed = new DataTrigger { Binding = new Binding(nameof(ImageThumbItem.Failed)), Value = true };
-        isFailed.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Failed"));
-        template.Triggers.Add(isFailed);
-        return template;
-    }
-
-    private Style BuildThumbItemStyle()
-    {
-        var border = new FrameworkElementFactory(typeof(Border), "Bd");
-        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
-        border.SetValue(Border.BorderThicknessProperty, new Thickness(2));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
-        border.SetValue(Border.PaddingProperty, new Thickness(0));
-        border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-        var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = border };
-        var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF)), "Bd"));
-        template.Triggers.Add(selected);
-        var hover = new Trigger { Property = ListBoxItem.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(0x66, 0x6C, 0x72)), "Bd"));
-        template.Triggers.Add(hover);
-        var style = new Style(typeof(ListBoxItem));
-        style.Setters.Add(new Setter(Control.TemplateProperty, template));
-        style.Setters.Add(new Setter(Control.MarginProperty, new Thickness(4, 0, 0, 0)));
-        style.Setters.Add(new Setter(Control.VerticalAlignmentProperty, VerticalAlignment.Center));
-        style.Setters.Add(new Setter(Control.CursorProperty, Cursors.Hand));
-        return style;
+        catch { item.Failed = true; }
     }
 
     private async Task ShowCurrentAsync()

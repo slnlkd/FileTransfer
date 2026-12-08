@@ -32,10 +32,79 @@ internal static class ClientServiceChecks
         CheckWindowComposition(path);
         await CheckCloseDuringHandshakeAsync(path);
         CheckLongUpdateNotes();
+        await CheckReleaseNotesAsync(temp);
     }
 
     private static Type ClientType(string name) => typeof(Settings).Assembly.GetType("RemoteFiles.Client." + name)
         ?? throw new Exception("缺少客户端生命周期服务：" + name);
+
+    private static async Task CheckReleaseNotesAsync(string temp)
+    {
+        string repository = Path.Combine(temp, "release-notes-repository");
+        Directory.CreateDirectory(repository);
+        async Task Git(params string[] args)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git")
+            {
+                WorkingDirectory = repository, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            foreach (string arg in args) start.ArgumentList.Add(arg);
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            await output;
+            if (process.ExitCode != 0) throw new Exception("临时仓库操作失败：" + await error);
+            await error;
+        }
+        async Task Write(string path, string text)
+        {
+            string target = Path.Combine(repository, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await File.WriteAllTextAsync(target, text);
+        }
+        var generate = ClientType("LocalReleaseBuilder").GetMethod("GenerateNotesAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Task<string> Notes(CancellationToken ct = default) => (Task<string>)generate.Invoke(null, [repository, "2.2.3", ct])!;
+        try
+        {
+            await Git("init", "--quiet");
+            await Write(".gitignore", "Local/release-notes.txt\n");
+            await Write("Shared/Viewers/ImageThumbnailService.cs", "initial thumbnail");
+            await Write("Shared/old.cs", "initial tree");
+            await Git("add", ".");
+            await Git("-c", "user.name=Regression", "-c", "user.email=regression@example.invalid", "commit", "--quiet", "-m", "最近提交的功能说明");
+            await Write("Local/release-notes.txt", "历史版本的无关长说明");
+            string clean = await Notes();
+            if (!clean.Contains("最近提交的功能说明") || clean.Contains("历史版本")) throw new Exception("干净仓库应回退最近提交而不带入草稿");
+            await Write("Shared/Viewers/ImageThumbnailService.cs", "changed thumbnail");
+            Directory.CreateDirectory(Path.Combine(repository, "Shared/Browser"));
+            await Git("mv", "Shared/old.cs", "Shared/Browser/RemoteTreeHelper.cs");
+            await Write("RemoteFiles.Client/Reports/NewQuery.cs", "untracked report");
+            string changed = await Notes();
+            if (changed.Contains("历史版本") || changed.Contains(".cs") || !changed.Contains("缩略图") || !changed.Contains("报表") || !changed.Contains("目录"))
+                throw new Exception("发布说明应按 staged/unstaged/untracked 实际功能生成摘要，不能重复旧草稿或列源码路径");
+            await Write("Local/release-notes.txt", "适用版本: 2.2.2\n旧版本草稿");
+            if ((await Notes()).Contains("旧版本草稿")) throw new Exception("其他版本草稿不应复用");
+            await Write("Local/release-notes.txt", "适用版本: 2.2.3\n修复加载图片时关闭窗口的异常。");
+            string current = await Notes();
+            if (!current.Contains("修复加载图片时关闭窗口的异常。") || current.Contains("适用版本") || current.Contains(".cs"))
+                throw new Exception("当前版本草稿应只输出客户可读正文");
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            try { await Notes(canceled.Token); throw new Exception("生成说明应响应取消"); }
+            catch (OperationCanceledException) when (canceled.IsCancellationRequested) { }
+            var normalize = ClientType("LocalReleaseBuilder").GetMethod("NormalizeVersion", BindingFlags.Static | BindingFlags.NonPublic)!;
+            if (!Equals(normalize.Invoke(null, ["2.2"]), "2.2.0")) throw new Exception("大版本应规范为三段版本号");
+            Console.WriteLine("通过：发布说明实际更改摘要、重命名、版本草稿隔离、最近提交回退、取消及大版本格式");
+        }
+        finally
+        {
+            // Git 对象为只读文件，恢复本测试目录属性后交给测试宿主清理。
+            foreach (string file in Directory.EnumerateFiles(repository, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, FileAttributes.Normal);
+        }
+    }
 
     private static void CheckConnectionLifetime()
     {

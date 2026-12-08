@@ -1,0 +1,111 @@
+extern alias RemoteClient;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Transfer.Core.Remote;
+using Browser = RemoteClient::RemoteFiles.Desktop.RemoteBrowser;
+using NgModel = RemoteClient::RemoteFiles.Desktop.NgProgressViewModel;
+
+internal static class NgOverviewViewChecks
+{
+    public static async Task RunAsync()
+    {
+        Type type = typeof(Browser).Assembly.GetType("RemoteFiles.Desktop.NgOverviewView")
+            ?? throw new Exception("NG 面板尚不能脱离浏览器独立创建和验证交互");
+        var view = (UserControl)Activator.CreateInstance(type)!;
+        object? Call(string name, params object[] args) => type.GetMethod(name)!.Invoke(view, args);
+        var model = (NgModel)type.GetProperty("Model")!.GetValue(view)!;
+        T Part<T>(string name) where T : class => view.FindName(name) as T ?? throw new Exception("缺少面板控件 " + name);
+        void Subscribe(string name, Action<EventArgs> action)
+        {
+            EventHandler handler = (_, args) => action(args);
+            var info = type.GetEvent(name)!;
+            info.AddEventHandler(view, Delegate.CreateDelegate(info.EventHandlerType!, handler.Target, handler.Method));
+        }
+        var panel = new StackPanel(); panel.Children.Add(view);
+        var host = new Window { Content = panel, Width = 900, Height = 620, Left = -32000, Top = -32000, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            host.Show();
+            model.SetPath("A601");
+            Call("EnsureDefaultDates", new DateTime(2026, 11, 20));
+            var start = Part<TextBox>("NgStartDate"); var end = Part<TextBox>("NgEndDate");
+            Check(start.Text == "2026-11-14" && end.Text == "2026-11-20", "组件应独立设置近七天默认日期");
+            int queries = 0, returns = 0, copies = 0;
+            string? opened = null;
+            Subscribe("QueryRequested", _ => queries++);
+            Subscribe("ReturnRequested", _ => returns++);
+            Subscribe("BatchOpenRequested", args => opened = ((RemoteNgBatch)args.GetType().GetProperty("Batch")!.GetValue(args)!).Path);
+            Subscribe("BatchCopyRequested", _ => copies++);
+            Part<Button>("NgTodayButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(queries == 1 && start.Text == DateTime.Today.ToString("yyyy-MM-dd") && end.Text == start.Text, "快捷日期应更新范围并只发出一次查询请求");
+            start.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+            Check(queries == 2, "日期输入 Enter 应向宿主请求查询");
+            Part<Button>("NgOverviewReturnButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(returns == 1, "返回只通知宿主而不自行切换浏览器");
+            start.Text = "2026-11-19"; end.Text = "2026-11-20";
+            RemoteNgDay[] days = [new(new(2026, 11, 20), [new("181_3", "A601/20261120/181_3", false), new("182_3", "A601/20261120/182_3", true)])];
+            await model.QueryAsync(start.Text, end.Text, (_, _, _, _) => Task.FromResult(days));
+            Call("Render", true);
+            host.UpdateLayout();
+            Check(Part<System.Windows.Documents.Run>("NgAllCount").Text.Trim() == "2"
+                && Part<System.Windows.Documents.Run>("NgPendingCount").Text.Trim() == "1", "计数来自已有模型的完整结果");
+            var rows = Part<ItemsControl>("NgOverviewDays").ItemsSource;
+            Part<RadioButton>("NgPendingFilter").IsChecked = true;
+            host.UpdateLayout();
+            Check(model.Rows[0].VisibleBatches.Count == 1 && ReferenceEquals(rows, Part<ItemsControl>("NgOverviewDays").ItemsSource), "筛选复用集合并只显示未标注批次");
+            var button = Descendants<Button>(view).Single(item => item.DataContext is RemoteNgBatch { Name: "181_3" });
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(opened == "A601/20261120/181_3", "打开请求须保留完整批次路径");
+            type.GetProperty("CanCopyBatch")!.SetValue(view, true);
+            type.GetProperty("SessionVersion")!.SetValue(view, 1);
+            OpenContext(button);
+            var copy = button.ContextMenu!.Items.OfType<MenuItem>().Single();
+            copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(copies == 1, "复制请求交由宿主处理");
+            type.GetProperty("SessionVersion")!.SetValue(view, 2);
+            copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(copies == 1, "连接变化后旧菜单不得继续请求复制");
+            var second = (UserControl)Activator.CreateInstance(type)!;
+            panel.Children.Add(second);
+            ((RadioButton)second.FindName("NgDoneFilter")).IsChecked = true;
+            Check(Part<RadioButton>("NgPendingFilter").IsChecked == true, "同一窗口中不同组件的状态筛选不得互相取消");
+            start.Text = "2026-11-31";
+            Check(!model.HasResult && Part<ItemsControl>("NgOverviewDays").Items.Count == 0, "日期更改应清空旧结果");
+            await model.QueryAsync(start.Text, end.Text, (_, _, _, _) => throw new Exception("无效日期不应访问网络"));
+            Call("Render", true);
+            Part<RadioButton>("NgDoneFilter").IsChecked = true;
+            Check(Part<TextBlock>("NgOverviewMessage").Text.Contains("有效日期"), "无结果时切筛选保留日期错误提示");
+            start.Text = "2026-11-19";
+            var pending = new TaskCompletionSource<RemoteNgDay[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            CancellationToken queryToken = default;
+            var query = model.QueryAsync(start.Text, end.Text, (_, _, _, ct) => { queryToken = ct; return pending.Task; });
+            host.Content = null;
+            await System.Windows.Threading.Dispatcher.Yield();
+            Check(queryToken.IsCancellationRequested, "组件卸载应取消未完成查询");
+            pending.SetResult(days);
+            Check(!await query && !model.HasResult, "组件卸载后拒绝迟到查询结果");
+            Console.WriteLine("通过：独立 NG 组件日期/筛选/计数、批次事件、旧菜单隔离、多实例及卸载取消");
+        }
+        finally { host.Close(); model.Dispose(); }
+    }
+
+    private static void OpenContext(FrameworkElement target)
+    {
+        var args = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
+            null, [target, true, 0d, 0d], null)!;
+        target.RaiseEvent(args);
+    }
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) yield return match;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
+        }
+    }
+    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+}

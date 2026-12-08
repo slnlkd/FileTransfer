@@ -233,10 +233,10 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         remarkHeader.Children.Add(addRemark);
         stack.Children.Add(remarkHeader);
         remarkTags = new WrapPanel();
-        // 固定六行高度，标签较多时只在区域内滚动，避免把整页内容拉长。
+        // 固定九行高度，增加可见标签数量，更多标签仍在区域内滚动。
         remarkScroll = new ScrollViewer
         {
-            Content = remarkTags, Height = 192, Visibility = Visibility.Collapsed,
+            Content = remarkTags, Height = 288, Visibility = Visibility.Collapsed,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };

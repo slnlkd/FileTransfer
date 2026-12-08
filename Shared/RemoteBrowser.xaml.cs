@@ -49,7 +49,7 @@ public partial class RemoteBrowser : UserControl
     private int pendingUp;
     private bool navigatingUp;
     private string? listFilter;
-    private readonly NgProgressViewModel ngProgress = new();
+    private NgProgressViewModel ngProgress => NgOverviewPanel.Model;
     private string? ngOverviewPath => ngProgress.Path;
     private bool ngOverviewHasResult => ngProgress.HasResult;
     private Func<string, string?>? localEmptyText = null;
@@ -89,6 +89,20 @@ public partial class RemoteBrowser : UserControl
     public RemoteBrowser()
     {
         InitializeComponent();
+        NgOverviewPanel.QueryRequested += async (_, _) =>
+        {
+            if (client is not null) await ExecuteAsync(ct => RefreshNgOverviewAsync(ct), cancellable: true);
+        };
+        NgOverviewPanel.ReturnRequested += (_, _) => SetNgOverviewVisible(false);
+        NgOverviewPanel.BatchOpenRequested += async (_, request) =>
+        {
+            if (request.SessionVersion == connectionVersion) await OpenAnnotationAsync(BatchEntry(request.Batch));
+        };
+        NgOverviewPanel.BatchCopyRequested += async (_, request) =>
+        {
+            if (request.SessionVersion == connectionVersion && CanOpenAnnotation)
+                await CopyToClipboardAsync(BatchEntry(request.Batch));
+        };
         viewers.AnnotationWindowChanged += UpdateAnnotateButton;
         navigation.PageReceived += page => annotationWorkflow?.ApplyListingRows(page);
         busyIndicatorTimer.Tick += (_, _) => DisplayBusyIndicator();
@@ -120,6 +134,7 @@ public partial class RemoteBrowser : UserControl
         ct.ThrowIfCancellationRequested();
         if (busy) throw new IOException("当前操作尚未结束，请稍后重新连接");
         int connection = ++connectionVersion;
+        NgOverviewPanel.SessionVersion = connection;
         ngProgress.CancelReconcile();
         annotationWorkflow?.Dispose();
         annotationWorkflow = new(endpoint);
@@ -149,6 +164,7 @@ public partial class RemoteBrowser : UserControl
     public void Disconnect()
     {
         connectionVersion++;
+        NgOverviewPanel.SessionVersion = connectionVersion;
         annotationWorkflow?.Dispose();
         annotationWorkflow = null;
         dragArmed = false;
@@ -238,18 +254,18 @@ public partial class RemoteBrowser : UserControl
                     var root = MakeNode(new(response.RootName ?? "共享根目录", "", true, 0, default, default));
                     var children = await UnfilteredEntriesAsync(path, ct);
                     if (version != navigationVersion) return;
-                    SetChildren(root, children);
+                    RemoteTreeHelper.SetChildren(root, children, MakeNode);
                     root.IsExpanded = true;
                     FolderTree.Items.Add(root);
                 }
                 finally { rebuilding = false; }
             }
-            else if (FindNode(FolderTree.Items, path) is TreeViewItem { IsExpanded: true } node)
+            else if (RemoteTreeHelper.FindNode(FolderTree.Items, path) is TreeViewItem { IsExpanded: true } node)
             {
                 // 目录树始终展示未过滤的完整内容，过滤只作用于右侧列表；折叠的节点不预加载。
                 var children = await UnfilteredEntriesAsync(path, ct);
                 if (version != navigationVersion) return;
-                SetChildren(node, children);
+                RemoteTreeHelper.SetChildren(node, children, MakeNode);
             }
             // 双击文件夹、点面包屑、退格或“上一级”切换目录后，把树的选中项同步到当前目录。
             BusyText.Text = "正在同步目录位置…";
@@ -324,17 +340,9 @@ public partial class RemoteBrowser : UserControl
     private void ShowDisconnectedPath()
     {
         ngProgress.Reset();
-        ClearNgOverviewResult("");
+        NgOverviewPanel.ResetResult("");
         SetNgOverviewVisible(false);
-        Breadcrumb.Children.Clear();
-        Breadcrumb.Children.Add(new TextBlock
-        {
-            Text = "尚未连接",
-            FontSize = 12,
-            Foreground = ThemeBrush("MutedBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        Breadcrumb.ToolTip = null;
+        PathBreadcrumbHelper.ShowDisconnected(Breadcrumb, ThemeBrush("MutedBrush"));
         fullDirectoryPath = null;
         CopyPathButton.IsEnabled = false;
         BreadcrumbScroll.ScrollToLeftEnd();
@@ -342,21 +350,15 @@ public partial class RemoteBrowser : UserControl
     private void UpdatePath(RemoteResponse response)
     {
         string rootName = response.RootName ?? "共享根目录";
-        Breadcrumb.Children.Clear();
-        AddBreadcrumb(rootName, "", directory.Length == 0);
-        if (directory.Length > 0)
-        {
-            string path = "";
-            string[] parts = directory.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < parts.Length; i++)
-            {
-                path = path.Length == 0 ? parts[i] : path + "/" + parts[i];
-                AddBreadcrumb(parts[i], path, i == parts.Length - 1);
-            }
-        }
-        string host = Endpoint.Host.Contains(':') ? $"[{Endpoint.Host.Trim('[', ']')}]" : Endpoint.Host;
-        fullDirectoryPath = $"{host}:{Endpoint.Port}/{rootName}" + (directory.Length == 0 ? "" : "/" + directory);
-        Breadcrumb.ToolTip = fullDirectoryPath;
+        fullDirectoryPath = PathBreadcrumbHelper.Render(
+            this,
+            Breadcrumb,
+            rootName,
+            directory,
+            Endpoint.Host,
+            Endpoint.Port,
+            ThemeBrush("SubtleBrush"),
+            (path, rebuild) => ExecuteAsync(() => NavigateAsync(path, rebuild)));
         CopyPathButton.IsEnabled = true;
         // 出现横向滚动条时默认停在最左，当前目录会被藏起来；等布局完成再滚到最右。
         Dispatcher.BeginInvoke(new Action(() => BreadcrumbScroll.ScrollToRightEnd()), DispatcherPriority.Loaded);
@@ -392,33 +394,6 @@ public partial class RemoteBrowser : UserControl
             item.Click += (_, _) => column.Visibility = item.IsChecked ? Visibility.Visible : Visibility.Collapsed;
             menu.Items.Add(item);
         }
-    }
-    private void AddBreadcrumb(string label, string path, bool current)
-    {
-        if (Breadcrumb.Children.Count > 0)
-        {
-            Breadcrumb.Children.Add(new TextBlock
-            {
-                Text = "›",
-                FontSize = 15,
-                Margin = new Thickness(2, 0, 2, 0),
-                Foreground = ThemeBrush("SubtleBrush"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
-        var button = new Button
-        {
-            Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 240 },
-            Style = TryFindResource("GhostButton") as Style,
-            Padding = new Thickness(5, 0, 5, 0),
-            MinHeight = 24,
-            FontSize = 12,
-            FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal,
-            ToolTip = path.Length == 0 ? "共享根目录" : path
-        };
-        if (current) button.SetResourceReference(Control.ForegroundProperty, "InkBrush");
-        button.Click += async (_, _) => await ExecuteAsync(() => NavigateAsync(path, path.Length == 0));
-        Breadcrumb.Children.Add(button);
     }
     private void UpdateEmptyState()
     {
@@ -498,7 +473,7 @@ public partial class RemoteBrowser : UserControl
     {
         if (rebuilding) return;
         int version = navigationVersion;
-        var node = FindNode(FolderTree.Items, path);
+        var node = RemoteTreeHelper.FindNode(FolderTree.Items, path);
         if (node is null && path.Length > 0)
         {
             string[] parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -517,9 +492,9 @@ public partial class RemoteBrowser : UserControl
                         parent.IsExpanded = true;
                         var children = await UnfilteredEntriesAsync(walked, CancellationToken.None);
                         if (version != navigationVersion) return;
-                        SetChildren(parent, children);
+                        RemoteTreeHelper.SetChildren(parent, children, MakeNode);
                     }
-                    node = FindNode(parent.Items, child);
+                    node = RemoteTreeHelper.FindNode(parent.Items, child);
                     walked = child;
                     parent = node;
                 }
@@ -535,18 +510,9 @@ public partial class RemoteBrowser : UserControl
         }
         finally { suppressTreeSelected = false; }
     }
-    private static TreeViewItem? FindNode(ItemCollection items, string path)
-    {
-        foreach (var item in items.OfType<TreeViewItem>())
-        {
-            if (item.Tag is RemoteEntry entry && entry.Path == path) return item;
-            if (FindNode(item.Items, path) is { } child) return child;
-        }
-        return null;
-    }
     private TreeViewItem MakeNode(RemoteEntry entry)
     {
-        var node = new TreeViewItem { Header = CreateNodeHeader(entry), Tag = entry };
+        var node = new TreeViewItem { Header = RemoteTreeHelper.CreateNodeHeader(this, entry), Tag = entry };
         // 菜单按需创建，避免每次加载数百节点时在 UI 线程预建所有菜单。
         node.ContextMenu = new ContextMenu();
         node.ContextMenuOpening += (_, e) =>
@@ -577,12 +543,12 @@ public partial class RemoteBrowser : UserControl
                 try
                 {
                     var children = await UnfilteredEntriesAsync(entry.Path, CancellationToken.None);
-                    if (ReferenceEquals(client, endpoint) && ReferenceEquals(FindNode(FolderTree.Items, entry.Path), node))
-                        SetChildren(node, children);
+                    if (ReferenceEquals(client, endpoint) && ReferenceEquals(RemoteTreeHelper.FindNode(FolderTree.Items, entry.Path), node))
+                        RemoteTreeHelper.SetChildren(node, children, MakeNode);
                 }
                 catch (OperationCanceledException)
                 {
-                    if (ReferenceEquals(client, endpoint) && ReferenceEquals(FindNode(FolderTree.Items, entry.Path), node))
+                    if (ReferenceEquals(client, endpoint) && ReferenceEquals(RemoteTreeHelper.FindNode(FolderTree.Items, entry.Path), node))
                     {
                         node.Items.Clear(); node.Items.Add("目录已更新，折叠后重试");
                     }
@@ -590,7 +556,7 @@ public partial class RemoteBrowser : UserControl
                 catch (Exception ex)
                 {
                     Log.Warning(ex, "展开目录失败；路径 {RemoteDirectory}", entry.Path);
-                    if (ReferenceEquals(client, endpoint) && ReferenceEquals(FindNode(FolderTree.Items, entry.Path), node))
+                    if (ReferenceEquals(client, endpoint) && ReferenceEquals(RemoteTreeHelper.FindNode(FolderTree.Items, entry.Path), node))
                     {
                         node.Items.Clear(); node.Items.Add("加载失败，折叠后重试");
                         if (!IsBusy) SetStatus("展开目录失败：" + ex.Message, "WarningBrush");
@@ -605,41 +571,6 @@ public partial class RemoteBrowser : UserControl
             };
         }
         return node;
-    }
-    private FrameworkElement CreateNodeHeader(RemoteEntry entry)
-    {
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var icon = new Image
-        {
-            Width = 16,
-            Height = 16,
-            Margin = new Thickness(0, 0, 6, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        if (FindResource("FileIcon") is FileIconConverter converter)
-            icon.Source = converter.Convert(entry, typeof(ImageSource), null!, CultureInfo.InvariantCulture) as ImageSource;
-        grid.Children.Add(icon);
-        var text = new TextBlock
-        {
-            Text = entry.Name,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            ToolTip = entry.Name
-        };
-        Grid.SetColumn(text, 1);
-        grid.Children.Add(text);
-        return grid;
-    }
-    private void SetChildren(TreeViewItem node, IEnumerable<RemoteEntry> children)
-    {
-        var existing = node.Items.OfType<TreeViewItem>().Where(item => item.Tag is RemoteEntry)
-            .ToDictionary(item => ((RemoteEntry)item.Tag).Path, StringComparer.Ordinal);
-        var next = children.Select(child => existing.TryGetValue(child.Path, out var item) && Equals(item.Tag, child) ? item : MakeNode(child)).ToArray();
-        if (next.SequenceEqual(node.Items.Cast<object>())) return;
-        node.Items.Clear();
-        foreach (var child in next) node.Items.Add(child);
     }
     private void TreeExpander_Click(object sender, RoutedEventArgs e)
     {
@@ -827,7 +758,7 @@ public partial class RemoteBrowser : UserControl
         if (!NgFilterEnabled || !equipment.StartsWith("A6", StringComparison.OrdinalIgnoreCase))
         {
             ngProgress.Reset();
-            ClearNgOverviewResult("");
+            NgOverviewPanel.ResetResult("");
             SetNgOverviewVisible(false);
             return;
         }
@@ -835,9 +766,8 @@ public partial class RemoteBrowser : UserControl
         if (!string.Equals(ngOverviewPath, path, StringComparison.Ordinal))
         {
             ngProgress.SetPath(path);
-            ClearNgOverviewResult("");
-            if (NgEndDate.Text.Length == 0) NgEndDate.Text = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            if (NgStartDate.Text.Length == 0) NgStartDate.Text = DateTime.Today.AddDays(-6).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            NgOverviewPanel.ResetResult("");
+            NgOverviewPanel.EnsureDefaultDates(DateTime.Today);
             SetNgOverviewVisible(true);
         }
         if (NgOverviewPanel.Visibility == Visibility.Visible) await RefreshNgOverviewAsync(ct);
@@ -860,131 +790,29 @@ public partial class RemoteBrowser : UserControl
         await ExecuteAsync(ct => RefreshNgOverviewAsync(ct), cancellable: true);
     }
 
-    private void NgOverviewReturn_Click(object sender, RoutedEventArgs e) => SetNgOverviewVisible(false);
-
-    private async void NgOverviewQuery_Click(object sender, RoutedEventArgs e) =>
-        await ExecuteAsync(ct => RefreshNgOverviewAsync(ct), cancellable: true);
-
-    private async void NgOverviewToday_Click(object sender, RoutedEventArgs e) => await QueryNgOverviewPresetAsync(0);
-
-    private async void NgOverviewLastWeek_Click(object sender, RoutedEventArgs e) => await QueryNgOverviewPresetAsync(6);
-
-    private Task QueryNgOverviewPresetAsync(int daysBack) => ExecuteAsync(async ct =>
-    {
-        var range = NgProgressViewModel.GetDatePreset(daysBack, DateTime.Today);
-        NgStartDate.Text = range.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        NgEndDate.Text = range.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        await RefreshNgOverviewAsync(ct);
-    }, cancellable: true);
-
-    private async void NgOverviewDate_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter) return;
-        e.Handled = true;
-        await ExecuteAsync(ct => RefreshNgOverviewAsync(ct), cancellable: true);
-    }
-
-    private void NgOverviewFilter_Changed(object sender, RoutedEventArgs e)
-    {
-        if (ngOverviewHasResult && NgOverviewPanel.Visibility == Visibility.Visible) RenderNgOverview(keepScroll: false);
-    }
-
-    private void NgOverviewDate_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        UpdateNgDatePresets();
-        if (NgOverviewPanel?.Visibility == Visibility.Visible)
-            ClearNgOverviewResult("日期已更改，请点击查询");
-    }
-
-    private void UpdateNgDatePresets()
-    {
-        if (NgTodayButton is null || NgLastWeekButton is null) return;
-        bool validStart = NgProgressViewModel.TryDate(NgStartDate.Text, out var start);
-        bool validEnd = NgProgressViewModel.TryDate(NgEndDate.Text, out var end);
-        bool valid = validStart && validEnd;
-        var today = DateTime.Today;
-        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgTodayButton, valid && start == today && end == today);
-        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgLastWeekButton, valid && start == today.AddDays(-6) && end == today);
-    }
-
-    private void ClearNgOverviewResult(string message)
-    {
-        ngProgress.Invalidate(message);
-        NgOverviewDays.ItemsSource = null;
-        UpdateNgOverviewCounts();
-        ShowNgOverviewMessage(message);
-    }
-
-    private void UpdateNgOverviewCounts()
-    {
-        NgAllCount.Text = ngProgress.HasResult ? $" {ngProgress.Total}" : "";
-        NgPendingCount.Text = ngProgress.HasResult ? $" {ngProgress.Pending}" : "";
-        NgDoneCount.Text = ngProgress.HasResult ? $" {ngProgress.Annotated}" : "";
-    }
-
     private async Task RefreshNgOverviewAsync(CancellationToken ct, bool background = false)
     {
         if (!background) ngProgress.CancelReconcile();
         if (ngOverviewPath is not { } path || NgOverviewPanel.Visibility != Visibility.Visible) return;
-        string startText = NgStartDate.Text.Trim();
-        string endText = NgEndDate.Text.Trim();
+        string startText = NgOverviewPanel.StartText.Trim();
+        string endText = NgOverviewPanel.EndText.Trim();
         var endpoint = Endpoint;
         int connection = connectionVersion;
         int version = navigationVersion;
         bool Current() => connection == connectionVersion && ReferenceEquals(client, endpoint) && version == navigationVersion
-            && path == ngOverviewPath && NgOverviewPanel.Visibility == Visibility.Visible
-            && startText == NgStartDate.Text.Trim() && endText == NgEndDate.Text.Trim();
+            && path == ngOverviewPath && NgOverviewPanel.Visibility == Visibility.Visible && NgOverviewPanel.IsLoaded
+            && startText == NgOverviewPanel.StartText.Trim() && endText == NgOverviewPanel.EndText.Trim();
         bool loaded = await ngProgress.QueryAsync(startText, endText, endpoint.GetNgOverviewAsync, ct, Current, background);
         if (!Current()) return;
         if (background && !loaded) return;
-        UpdateNgOverviewCounts();
-        RenderNgOverview(keepScroll: true);
-    }
-
-    private void ShowNgOverviewMessage(string message)
-    {
-        NgOverviewMessage.Text = message;
-        NgOverviewMessage.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void RenderNgOverview(bool keepScroll)
-    {
-        ngProgress.SetFilter(NgPendingFilter.IsChecked == true ? NgProgressFilter.Pending
-            : NgDoneFilter.IsChecked == true ? NgProgressFilter.Annotated : NgProgressFilter.All);
-        NgOverviewDays.ItemsSource = ngProgress.HasResult ? ngProgress.Rows : null;
-        if (!keepScroll) NgOverviewScroll.ScrollToTop();
-        ShowNgOverviewMessage(ngProgress.Message);
-    }
-
-    private async void NgBatch_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { DataContext: RemoteNgBatch batch })
-            await OpenAnnotationAsync(BatchEntry(batch));
-    }
-
-    private void NgBatch_ContextMenuOpening(object sender, ContextMenuEventArgs e)
-    {
-        if (sender is not Button { DataContext: RemoteNgBatch batch } card
-            || client is not { } endpoint || IsBusy || annotationWindow is not null)
-        {
-            e.Handled = true;
-            return;
-        }
-
-        var copy = CreateFileMenuItem("复制文件夹", "IconRestoreGeometry");
-        copy.Click += async (_, _) =>
-        {
-            if (ReferenceEquals(client, endpoint) && annotationWindow is null)
-                await CopyToClipboardAsync(BatchEntry(batch));
-        };
-        card.ContextMenu = new ContextMenu { Items = { copy } };
+        NgOverviewPanel.Render(keepScroll: true);
     }
 
     private static RemoteEntry BatchEntry(RemoteNgBatch batch) => new(batch.Name, batch.Path, true, 0, default, default);
 
     private async Task FocusNextNgBatchAsync(string completedFolder)
     {
-        if (!ngOverviewHasResult || NgDoneFilter.IsChecked == true
+        if (!ngOverviewHasResult || NgOverviewPanel.ShowsAnnotatedOnly
             || NgOverviewPanel.Visibility != Visibility.Visible) return;
         var next = ngProgress.FindNext(completedFolder);
         if (next is null)
@@ -992,33 +820,17 @@ public partial class RemoteBrowser : UserControl
             SetStatus("当前查询范围内的 NG 批次均已标注", "SuccessBrush");
             return;
         }
-        var rows = NgOverviewDays.ItemsSource as IEnumerable<NgDayRow>;
-        var nextDay = rows?.FirstOrDefault(day => day.VisibleBatches.Any(batch => batch.Path == next.Path));
-        if (nextDay is null) return;
-        NgOverviewDays.UpdateLayout();
-        var dayContainer = NgOverviewDays.ItemContainerGenerator.ContainerFromItem(nextDay);
-        if (dayContainer is null || FindVisualChild<Expander>(dayContainer) is not { } expander) return;
-        expander.IsExpanded = true;
-        ngProgress.RememberExpanded(nextDay.Date, true);
-        await Dispatcher.InvokeAsync(() =>
-        {
-            if (!ReferenceEquals(rows, NgOverviewDays.ItemsSource) || annotationWindow is not null
-                || busy || !NgOverviewPanel.IsVisible) return;
-            NgOverviewDays.UpdateLayout();
-            var button = FindVisualChild<Button>(expander,
-                button => button.DataContext is RemoteNgBatch batch && batch.Path == next.Path);
-            if (button is null) return;
-            button.BringIntoView();
-            button.Focus();
-            string prefix = $"下一未标注批次：{nextDay.Date:yyyy.MM.dd} / ";
-            const string suffix = "，按 Enter 打开";
-            SetStatus(prefix + next.Name + suffix, highlight: prefix.Length..(prefix.Length + next.Name.Length));
-        }, DispatcherPriority.Loaded);
+        var day = ngProgress.Days.FirstOrDefault(item => item.Batches.Any(batch => batch.Path == next.Path));
+        if (day is null || !await NgOverviewPanel.FocusBatchAsync(next)) return;
+        string prefix = $"下一未标注批次：{day.Date:yyyy.MM.dd} / ";
+        const string suffix = "，按 Enter 打开";
+        SetStatus(prefix + next.Name + suffix, highlight: prefix.Length..(prefix.Length + next.Name.Length));
     }
 
     private void UpdateAnnotateButton()
     {
         NgOverviewPanel.IsEnabled = !IsBusy && annotationWindow is null;
+        NgOverviewPanel.CanCopyBatch = CanOpenAnnotation;
         var selected = FileGrid.SelectedItems.Cast<RemoteEntry>().ToArray();
         // 标注只针对 NG 的对线：必须勾选「只看NG」，且选中的是日期目录下的批次文件夹。
         bool annotatable = NgFilterEnabled && selected.Length == 1 && IsAnnotatableEntry(selected[0]);
@@ -1068,9 +880,9 @@ public partial class RemoteBrowser : UserControl
 
         var window = new ImageViewer(endpoint, data.Images, selected, data.Context);
         string? overview = NgOverviewPanel.IsVisible ? ngOverviewPath : null;
-        string from = NgStartDate.Text, to = NgEndDate.Text;
+        string from = NgOverviewPanel.StartText, to = NgOverviewPanel.EndText;
         bool CurrentOverview() => Current() && overview is not null && overview == ngOverviewPath
-            && NgOverviewPanel.IsVisible && ngOverviewHasResult && from == NgStartDate.Text && to == NgEndDate.Text;
+            && NgOverviewPanel.IsVisible && ngOverviewHasResult && from == NgOverviewPanel.StartText && to == NgOverviewPanel.EndText;
         viewers.ShowAnnotation(window, Window.GetWindow(this), () => IsLoaded, closed =>
             ApplyAnnotationOutcomeAsync(closed, workflow, folder, Current, CurrentOverview));
         Log.Information("打开标注窗口；对线文件夹 {RemoteFolder}，图片数 {ImageCount}，标注记录数 {AnnotationCount}",
@@ -1115,8 +927,7 @@ public partial class RemoteBrowser : UserControl
             if (annotated is { } value)
             {
                 ngProgress.SetBatchAnnotated(path, value);
-                UpdateNgOverviewCounts();
-                ShowNgOverviewMessage(ngProgress.Message);
+                NgOverviewPanel.Render(keepScroll: true);
             }
             ngProgress.QueueReconcile(ct => isCurrentOverview() ? RefreshNgOverviewAsync(ct, background: true) : Task.CompletedTask);
         }
@@ -1342,52 +1153,27 @@ public partial class RemoteBrowser : UserControl
         row.ContextMenu = BuildMenu(entry, showCopyShortcut: true);
         if (row.ContextMenu == null) e.Handled = true;
     }
-    private MenuItem CreateFileMenuItem(string header, string iconKey)
-    {
-        var icon = new System.Windows.Shapes.Path
-        {
-            Style = (Style)FindResource("IconGlyph"),
-            Data = (Geometry)FindResource(iconKey)
-        };
-        icon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "MutedBrush");
-        return new MenuItem { Header = header, Icon = icon };
-    }
-    private ContextMenu BuildMenu(RemoteEntry entry, bool showCopyShortcut = false)
-    {
-        var menu = new ContextMenu();
-        var separatorStyle = (Style)FindResource("FileMenuSeparator");
-        var copy = CreateFileMenuItem("复制", "IconRestoreGeometry");
-        if (showCopyShortcut) copy.InputGestureText = "Ctrl+C";
-        copy.Click += async (_, _) =>
-        {
-            var selected = FileGrid.SelectedItems.Cast<RemoteEntry>().ToArray();
-            await CopyToClipboardAsync(selected.Contains(entry) ? selected : [entry]);
-        };
-        menu.Items.Add(copy);
-        if (IsAnnotatableEntry(entry))
-        {
-            menu.Items.Add(new Separator { Style = separatorStyle });
-            var annotate = CreateFileMenuItem("标注", "BrowserAnnotateGeometry");
-            menu.Opened += (_, _) => annotate.IsEnabled = CanOpenAnnotation;
-            annotate.Click += async (_, _) => await OpenAnnotationAsync(entry);
-            menu.Items.Add(annotate);
-        }
-        if (!entry.IsDirectory)
-        {
-            menu.Items.Add(new Separator { Style = separatorStyle });
-            var delete = CreateFileMenuItem("删除服务端文件…", "BrowserDeleteGeometry");
-            delete.Click += async (_, _) =>
+    private ContextMenu BuildMenu(RemoteEntry entry, bool showCopyShortcut = false) =>
+        BrowserMenuHelper.BuildContextMenu(
+            this,
+            entry,
+            showCopyShortcut,
+            async () =>
+            {
+                var selected = FileGrid.SelectedItems.Cast<RemoteEntry>().ToArray();
+                await CopyToClipboardAsync(selected.Contains(entry) ? selected : [entry]);
+            },
+            IsAnnotatableEntry(entry),
+            () => CanOpenAnnotation,
+            () => OpenAnnotationAsync(entry),
+            async () =>
             {
                 if (busy || client == null) return;
                 Log.Information("请求确认删除服务端文件；路径 {RemotePath}", entry.Path);
                 if (!Dialog.ConfirmDanger(Window.GetWindow(this), $"确定永久删除服务端文件？\n\n{entry.Path}\n\n此操作会删除服务端磁盘上的文件，无法通过本程序恢复。", "删除服务端文件"))
                 { Log.Information("用户取消删除服务端文件；路径 {RemotePath}", entry.Path); return; }
                 await DeleteEntryAsync(entry);
-            };
-            menu.Items.Add(delete);
-        }
-        return menu;
-    }
+            });
     private IProgress<RemoteTransferProgress> ArchiveProgress() => new Progress<RemoteTransferProgress>(value =>
     {
         bool indeterminate = value.Stage is "扫描目录" or "等待压缩";

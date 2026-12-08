@@ -13,6 +13,7 @@
     <ProjectReference Include="../Transfer.Core/Transfer.Core.csproj" />
     <Resource Include="Assets/FileTransfer.Client.ico" />
     <None Update="publishing.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+    <None Update="publishing.example.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
     <Content Include="../Shared/logging.json" Link="Settings/logging.json" TargetPath="logging.json"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -34,6 +35,7 @@
 
   <ItemGroup>
     <Page Include="../Shared/RemoteBrowser.xaml" Link="RemoteBrowser.xaml" />
+    <Page Include="../Shared/Browser/NgOverviewView.xaml" Link="Browser/NgOverviewView.xaml" />
     <Compile Include="../Shared/RemoteBrowser.xaml.cs" Link="RemoteBrowser.xaml.cs" />
     <Page Include="../Shared/Theme/Tokens.xaml" Link="Theme/Tokens.xaml" />
     <Page Include="../Shared/Theme/TokensDark.xaml" Link="Theme/TokensDark.xaml" />

@@ -70,6 +70,12 @@ public sealed class NgProgressViewModel : IDisposable
 
     public void InvalidateQueryResponse() => version++;
 
+    public void CancelPendingQuery()
+    {
+        version++;
+        active?.Cancel();
+    }
+
     public void QueueReconcile(Func<CancellationToken, Task> refresh)
     {
         pendingReconcile = refresh;

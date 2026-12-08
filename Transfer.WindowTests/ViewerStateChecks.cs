@@ -1,8 +1,13 @@
 extern alias RemoteClient;
+using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageLoader = RemoteClient::RemoteFiles.Desktop.ImageLoadingService;
+using NavigationState = RemoteClient::RemoteFiles.Desktop.ImageNavigationState;
 using OperationState = RemoteClient::RemoteFiles.Desktop.BrowserOperationState;
+using RemoteEntry = Transfer.Core.Remote.RemoteEntry;
+using ThumbnailService = RemoteClient::RemoteFiles.Desktop.ImageThumbnailService;
+using ZoomState = RemoteClient::RemoteFiles.Desktop.ImageZoomState;
 
 internal static class ViewerStateChecks
 {
@@ -64,7 +69,62 @@ internal static class ViewerStateChecks
         lateFailure.SetException(new InvalidOperationException("旧图片迟到故障"));
         try { await failedRead; throw new Exception("已取消读取不应成功"); }
         catch (OperationCanceledException) when (cancelFailure.IsCancellationRequested) { }
-        Console.WriteLine("通过：无窗口操作互斥、取消、重复释放、图片 LRU、预取复用及关闭检查");
+
+        var entries = new[]
+        {
+            new RemoteEntry("a.png", "a.png", false, 1, DateTime.UtcNow, DateTime.UtcNow),
+            new RemoteEntry("b.png", "b.png", false, 1, DateTime.UtcNow, DateTime.UtcNow),
+            new RemoteEntry("c.png", "c.png", false, 1, DateTime.UtcNow, DateTime.UtcNow)
+        };
+        var nav = new NavigationState(entries, 0);
+        Check(nav.CurrentIndex == 0 && nav.HasImages && nav.FindAdjacentIndex(1, _ => false) == 1, "默认按顺序导航");
+        Check(!nav.CanMovePrevious(_ => false) && nav.CanMoveNext(_ => false), "首张不可向前、可向后");
+        nav.OnlyAnnotated = true;
+        Check(nav.FindAdjacentIndex(1, i => i == 2) == 2, "仅看已标注应跳过未标注项");
+        Check(nav.FindAdjacentIndex(1, _ => false) == -1, "无已标注项时返回 -1");
+        Check(!nav.TrySetIndex(-1) && !nav.TrySetIndex(0) && nav.TrySetIndex(2) && nav.CurrentIndex == 2, "索引设置应校验边界与变更");
+
+        int thumbReads = 0;
+        using var thumbService = new ThumbnailService((_, _) => { thumbReads++; return Task.FromResult(new byte[1]); }, _ => bitmap);
+        Check(thumbService.TryBeginLoad("t.png") && !thumbService.TryBeginLoad("t.png"), "缩略图加载应去重");
+        var loadedThumb = await thumbService.LoadAsync("t.png");
+        Check(loadedThumb is not null && thumbReads == 1 && thumbService.TryGetCached("t.png", out _), "缩略图加载后应命中缓存");
+        thumbService.Dispose();
+        Check(!thumbService.TryBeginLoad("t2.png"), "释放后不应再开始缩略图加载");
+        await CheckThumbnailCloseAsync(bitmap);
+
+        var zoom = new ZoomState();
+        Check(zoom.Zoom == 1.0 && zoom.FitMode && zoom.FormatPercent() == "100%", "缩放初始状态应为 100% 适应窗口");
+        zoom.SetZoom(10.0, false);
+        Check(zoom.Zoom == ZoomState.MaxZoom && !zoom.FitMode, "缩放应限制在最大边界");
+        Check(Math.Abs(ZoomState.CalculateFitZoom(400, 300, 800, 600) - 0.5) < 0.001, "适应窗口缩放比例计算");
+        Check(ZoomState.TryParsePercent("150%", out var parsed) && Math.Abs(parsed - 1.5) < 0.001, "百分比解析");
+        Check(ZoomState.TryParsePercent("0%", out parsed) && parsed == ZoomState.MinZoom, "保留小于下限比例钳制行为");
+        Check(!ZoomState.TryParsePercent("NaN", out _) && !ZoomState.TryParsePercent("Infinity", out _), "非法非有限比例不能进入视图缩放");
+
+        Console.WriteLine("通过：无窗口操作互斥、取消、重复释放、图片 LRU、预取复用、关闭、导航、缩略图及缩放状态检查");
+    }
+
+    private static async Task CheckThumbnailCloseAsync(BitmapSource bitmap)
+    {
+        foreach (bool failLate in new[] { false, true })
+        {
+            var delayed = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            using var service = new ThumbnailService((_, _) => { reads++; return delayed.Task; }, _ => bitmap, 1);
+            var active = service.LoadAsync("active.png");
+            var queued = service.LoadAsync("queued.png");
+            service.Dispose();
+            service.Dispose();
+            if (failLate) delayed.SetException(new IOException("取消后迟到的读取故障"));
+            else delayed.SetResult([1]);
+            Check(await active.WaitAsync(TimeSpan.FromSeconds(3)) is null, "关窗后的迟到结果或故障应被忽略");
+            Check(await queued.WaitAsync(TimeSpan.FromSeconds(3)) is null && reads == 1, "关窗应取消排队加载而不访问网络");
+            service.SetCached("late.png", bitmap);
+            Check(!service.TryGetCached("late.png", out _) && !service.TryGetCached("active.png", out _), "关窗后不应回填缩略图缓存");
+            Check(await service.LoadAsync("closed.png") is null, "关窗后直接加载应安全返回");
+        }
+        Console.WriteLine("通过：缩略图活动/排队任务关闭、重复释放、迟到故障隔离及禁止缓存回填");
     }
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 }

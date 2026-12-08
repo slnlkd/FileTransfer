@@ -31,13 +31,7 @@ internal static class LocalReleaseBuilder
     internal static async Task<string> GenerateNotesAsync(string repository, string version, CancellationToken ct)
     {
         string status = await ReadGitAsync(repository, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], ct);
-        string draft = Path.Combine(repository, "Local", "release-notes.txt");
-        if (status.Length > 0 && File.Exists(draft))
-        {
-            string content = (await File.ReadAllTextAsync(draft, ct)).Trim();
-            if (content.Length > 0) return $"客户端 {version}\n\n{content}";
-        }
-        var changes = new List<string>();
+        var paths = new List<string>();
         string[] records = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         for (int index = 0; index < records.Length; index++)
         {
@@ -48,23 +42,51 @@ internal static class LocalReleaseBuilder
             if (state.Contains('R') || state.Contains('C'))
             {
                 if (++index >= records.Length) throw new IOException("无法解析 Git 文件重命名记录。");
-                string action = state.Contains('R') ? "重命名" : "复制";
-                changes.Add($"{action} {records[index]} → {path}");
+                paths.Add(records[index]);
+                paths.Add(path);
                 continue;
             }
-            string operation = state switch
-            {
-                "??" => "新增",
-                "UU" or "AA" or "DD" or "AU" or "UA" or "DU" or "UD" => "冲突",
-                _ when state.Contains('D') => "删除",
-                _ when state.Contains('A') => "新增",
-                _ => "修改"
-            };
-            changes.Add($"{operation} {path}");
+            paths.Add(path);
         }
-        string notes = changes.Count > 0 ? string.Join("\n", changes)
+        string draft = Path.Combine(repository, "Local", "release-notes.txt");
+        if (paths.Count > 0 && File.Exists(draft))
+        {
+            string content = (await File.ReadAllTextAsync(draft, ct)).Trim();
+            string[] parts = content.Split('\n', 2);
+            // 草稿必须明确绑定本次版本；无版本的历史草稿不能跨版本复用。
+            if (parts.Length == 2 && parts[0].Trim() == $"适用版本: {version}" && parts[1].Trim().Length > 0)
+                return $"客户端 {version}\n\n{parts[1].Trim()}";
+        }
+        string notes = paths.Count > 0 ? SummarizeChanges(paths)
             : (await ReadGitAsync(repository, ["log", "-1", "--format=%s"], ct)).Trim();
-        return $"客户端 {version}\n{notes}";
+        return $"客户端 {version}\n\n{notes}";
+    }
+
+    private static string SummarizeChanges(IEnumerable<string> paths)
+    {
+        var summaries = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string path in paths)
+        {
+            string value = path.Replace('\\', '/').ToLowerInvariant();
+            if (value.Contains("publishing.json") || value.EndsWith(".local.props")) continue;
+            string summary = value switch
+            {
+                _ when value.Contains("thumbnail") => "调整缩略图加载、缓存与资源释放逻辑。",
+                _ when value.Contains("/publishing/") || value.Contains("publish-update") || value.Contains("publishing.example") => "调整客户端版本准备、发布说明及多服务器发布流程。",
+                _ when value.Contains("/updates/") => "调整客户端更新检查、升级提示与安装流程。",
+                _ when value.Contains("report") => "调整标注报表的查询、筛选与结果展示。",
+                _ when value.Contains("annotation") || value.Contains("/annotations/") => "调整图片标注、已有记录及标注列表交互。",
+                _ when value.Contains("image") || value.Contains("/viewers/") => "调整图片浏览、导航与缩放交互。",
+                _ when value.Contains("browser") || value.Contains("breadcrumb") || value.Contains("treehelper") => "调整远程文件目录导航、路径显示与操作菜单。",
+                _ when value.StartsWith("transfer.core/") => "调整文件传输、服务端查询及底层资源管理逻辑。",
+                _ when value.StartsWith("transfer.windowtests/") || value.StartsWith("transfer.smoketests/") => "补充程序行为和兼容性回归检查。",
+                _ when value.StartsWith("docs/") || value.EndsWith(".md") => "更新使用说明与维护文档。",
+                _ when value.Contains("theme") || value.Contains("controls") => "调整界面控件与主题样式。",
+                _ => "调整程序配置、构建及相关功能实现。"
+            };
+            summaries.Add(summary);
+        }
+        return summaries.Count == 0 ? "本轮仅有本地配置调整。" : string.Join('\n', summaries.Select(text => "- " + text));
     }
 
     private static async Task<string> ReadGitAsync(string repository, string[] arguments, CancellationToken ct)

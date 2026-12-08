@@ -1,75 +1,94 @@
 # 下一个智能体交接
 
-最后更新：2026-12-08，第四阶段及更新弹窗修复已通过 Git 更改审查。先读根目录 `AGENTS.md`，再核对源码和工作区，本文不是永久不变的运行状态。
+最后更新：2026-12-08，用户明确本轮重构暂时结束，授权将全部源码、测试和文档改动统一提交并推送；不要自动开始下一阶段。第五、八阶段、收尾及第九阶段均完成，九行标签调整也已完成。第九阶段的 Release、212 项冒烟和完整 WPF 回归通过；最后九行布局按用户要求未重跑构建/测试。第六、七阶段仍跳过。先读根目录 [AGENTS.md](../AGENTS.md)，再读本文、[路线文档](REFACTORING_ROADMAP.md)及[第九阶段计划](superpowers/plans/2026-12-08-stage-9-ng-overview-component.md)，检查实际 Git 状态与源码。
 
-## 用户目标与当前指令
+## 用户目标与本轮授权
 
-目标是提高稳定性、性能、可读性和扩展性，降低项目臃肿程度。按阶段执行，每阶段验证后汇报；未经要求不继续下一阶段、不提交、不发版。本轮授权的第四阶段已完成，第五阶段须以用户新指令为准。
+目标为稳定性、减少缺陷、性能、可读性及适度扩展，按阶段执行并汇报。用户将重点明确为“大类职责拆分”，第九阶段 RemoteBrowser 的 NG 组件拆分已完成。用户随后要求结束本轮重构并提交、推送全部 Git 改动；这不包含应用发版、线上部署或下一阶段实施，后续等待新指令。
 
-2026-12-08 用户另行授权“审查 Git 更改，没问题就推送代码”。同一个独立审查智能体已完成相对 HEAD a3547b2 的全部暂存/未暂存/未跟踪更改与搬迁配对审查，未发现阻止提交的可行动问题。本轮重新执行 Release 构建（0 警告、0 错误）、212 项冒烟和完整 WPF 回归，全部通过，日志为本机 `artifacts/review-20261208-smoke.log`、`review-20261208-wpf.log`。
+最新局部请求为在八行基础上再增加一行可见备注标签。Shared/Annotations/AnnotationPanel.cs 的标签滚动区由 256 增至 288 DIP，约九行；备注输入框、筛选栏和操作人顺序保持原布局。长期规则及现有窗口检查已同步，用户明确要求本次不测试，未运行构建或测试。
 
-此轮仅提交并推送源码、测试和文档到当前 main，不生成应用版本标签、不部署。提交清单排除现场配置、publishing.json、发布包及临时产物；实际提交/推送状态与编号请以 git log 和 origin/main 核对，文档不硬编码自身提交编号。
+## Git 与工作区
 
-## 已完成
+- 前四阶段及更新确认窗修复已在 `94f3db2bac6bf6caaa4871dcc38dafeac4691d9a` 提交并推送 main。
+- 第五、八阶段、收尾、第九阶段及九行标签调整统一纳入本次提交，含新 helper、服务、状态类、组件 XAML 和测试文件。实际提交编号及推送状态以 git log、git status 和远端核对为准；不要恢复旧代码覆盖重构。
+- 已执行 `git rm --cached -- RemoteFiles.Client/publishing.json`，所以索引中显示删除；本机文件仍在，项目可见，.gitignore 已忽略，配置及示例均不分发。不要重新将本地配置加入提交，不输出其内容。
+- 用户已授权本轮提交和推送；本次不额外运行构建或测试，不创建应用版本标签，不打包部署。使用逐项提交清单，禁止 git add .，不将现场配置、产物和临时文件加入提交。
 
-1. 客户端目录按 Publishing、Reports、Updates、Controls、Settings、Diagnostics 归组，共享链接按职责显示。
-2. 第一阶段清理旧画图分支、两个未调用方法及 28 个旧产物目录，释放约 3.84 GiB。完整更新版本与当前包保留。
-3. 第二阶段接入 Microsoft.Extensions.DependencyInjection 10.0.0。App 经 ClientServices 创建主窗口，ClientSession 管理端点和取消；重连、取消关闭、关窗和未完成握手均有专项检查。项目版本对齐 2.2.0，窗口标题及更新比较读取自身程序集。
-4. 第三阶段维护了 AGENTS 与本交接文档，抽取报表 ViewModel、浏览器操作互斥和图片读取缓存服务。报表通过 IAnnotationReportQuery 接收数据，由 ClientServices 注册工厂；窗口保留控件交互。图片预取支持独立取消等待、LRU 淘汰、完成后释放预取引用及取消后的迟到异常隔离。
-5. 第四阶段增加有界目录分页快照缓存，将上传接收/哈希移出写锁并限制为 3 路接收，提交时持锁重新校验；报表可选筛选下推服务端和 Oracle，新增范围统计和旧服务端逐日回退。范围统计 SQL 按机台、日期、完整批次去重与关联，避免跨日合并。
+## 已完成阶段
 
-第二阶段历史验证：Release、195 项冒烟与完整 WPF 回归通过；独立进程中的真实 App 入口经 DI 显示 v2.2.0 并正常退出。
+1. 目录按 Publishing、Reports、Updates、Controls、Settings、Diagnostics 归组，保留共享资源和运行路径兼容。
+2. 第一阶段清理失效画图分支、两个无调用方法及 28 个旧产物目录，释放约 3.84 GiB；保留四个应用、Local 正式源码、JSON 回退、旧协议及 COM 回调。
+3. 第二阶段引入 ClientServices 构造函数注入与 ClientSession 连接/取消生命周期。重连、关窗、未完成握手与迟到结果有检查；标题及更新读取自身程序集。
+4. 第三阶段抽取报表 ViewModel、浏览器操作互斥状态和图片解码/LRU/预取服务，失败保留结果，隔离旧请求。
+5. 第四阶段增加有界目录快照，上传接收/哈希移出全局写锁、提交持锁复验；可选筛选下推 Oracle，范围统计按机台、日期、完整批次关联，旧服务端仅明确未知命令才逐日回退。
+6. 第五阶段发布说明收口：根据实际 staged/unstaged/untracked 更改与重命名归纳功能摘要，不列源码清单。草稿必须首行 `适用版本: <本次三段版本号>`，匹配后使用正文；无版本或其他版本草稿不自动带入。干净仓库仍回退最近提交。配置停止索引跟踪。
+7. 第八阶段抽离 ImageNavigationState、ImageZoomState、ImageThumbnailService、ImageClipboardHelper、ImageViewerTemplates、ImageViewerChrome、ImageAnnotationSidebar、PathBreadcrumbHelper、RemoteTreeHelper、BrowserMenuHelper，并拆分 RemoteWindowChecks.Helpers.cs。
+8. 本轮收尾修复缩略图加载中关闭的 ObjectDisposedException：先取消，所有活动/排队任务退出后释放信号量和令牌源，迟到结果/异常不回填缓存。缩放计算/解析/格式化实际接入窗口，删除重复缩略图方法；侧栏由大量回调工厂改为视图组件和事件，主窗口继续负责确认与导航。
+9. 第九阶段从 RemoteBrowser 拆出 NgOverviewView：日期、筛选、计数、批次卡片/菜单、展开滚动与焦点、局部样式及 XAML 均由组件负责；复用已有 NgProgressViewModel。宿主通过事件处理查询/返回/打开/复制，保留连接及导航身份检查。组件每实例独立筛选组，旧会话菜单无效，卸载取消查询并拒绝迟到结果。新 XAML 两端链接，内部控件保留自己的 NameScope。
 
-第三阶段最终验证：Release 0 警告、0 错误；195 项冒烟通过；报表状态、图片/操作状态、报表窗口和图片窗口专项通过；最后缓存修正后的完整 WPF 回归通过。证据在本机 `artifacts/stage-3-smoke.log`、`stage-3-wpf-final.log`，正式行为检查在测试项目中。后续修改仍须按范围重新验证。
+对应历史与实施细节见路线文档中的各阶段计划。阶段当时的“未提交”“回归未执行”等表述不能替代本文的最新状态。
 
-第四阶段最终验证：Release 0 警告、0 错误，完整冒烟增至 212 项并全部通过，包含 17 项新增 I/O 行为检查；报表/SQL 绑定专项及完整 WPF 回归通过。日志为本机 `artifacts/stage-4-smoke.log`、`stage-4-report.log`、`stage-4-wpf.log`。没有连接生产 Oracle 做实际 SQL 执行计划或耗时验证，不能宣称完成生产压测。
+## 当前版本与交付事实
 
-## 本轮服务端交付
+- 客户端源码基线仍为 2.2.0，发布构建可以覆盖版本；此前收尾时本地发布记录指向 `artifacts/updates/2.2.2/manifest.json`，当时核对清单哈希与指针一致。第九阶段未修改版本、发布记录或既有包，也未重新核查线上分发。
+- 不把源码基线与发布构建混为一谈。发布脚本验证实际程序集等于目标清单版本；窗口和更新判断读取实际运行程序集。旧程序需要完成升级并重启才能获得新代码，不能停止用户 VS 调试进程。
+- 当前包的 ZIP 内容及三台服务器状态本轮未逐一重新核验，不能宣称都已同步或包内包含此次修复；本轮没有生成更新包。
+- 服务端交付版本 1.6.22，包为 `artifacts/packages/FileTransfer.Server-1.6.22-win-x64.zip`，约 65.0 MiB。交付时核对自包含运行时、Oracle 驱动、409 个文件及 SHA-256，排除现场配置、updates、Logs，用户反馈已手动更新；没有本轮逐台运行版本证据。
+- 手动替换仍需停服、备份后覆盖程序文件，不清空现场目录；完整交付校验信息见路线文档。
+- 历史上曾观察到部分服务器离线及旧客户端 2.1.5，不能沿用为当前状态，也不能据此删除兼容入口。
 
-用户授权先生成服务端包，由用户手动替换。服务端项目版本从 1.6.21 升至 1.6.22，客户端保持 2.2.0。本地自包含包为 `artifacts/packages/FileTransfer.Server-1.6.22-win-x64.zip`，约 65.0 MiB，旁边有 `.zip.sha256` 校验文件；展开目录为 `artifacts/publish/server-1.6.22`。
+## 本轮验证证据
 
-已核对服务端程序集 1.6.22、自包含运行时、Oracle 驱动以及 ZIP 内 409 个文件与发布目录的 SHA-256 一致。包内排除 ngfilter.json、remote-server.json、logging.json、annotations.json、主题/layout 配置及 updates/Logs，附有服务端更新说明。替换时应停服退出、备份后覆盖原目录中的程序文件，不清空现场目录。未向服务器上传或部署，也未改客户端发布记录及 2.2.0 包。
+九行备注标签高度调整按用户要求未运行构建或测试，未提交或发版。此前八行版本的 Release 构建和 annotation 专项曾通过，日志 `artifacts/remark-tags-height-annotation.log`，不能视为九行版本的验证。下面为此前第九阶段的验证记录。
 
-此次版本修改后另行执行 Release 全解决方案构建（0 警告、0 错误）及 212 项冒烟，全部通过，日志为 `artifacts/server-1.6.22-smoke.log`。完整 WPF 回归使用第四阶段同一业务代码的通过结果，本次仅修改服务端版本号和交付文档，没有重复运行窗口回归。
+2026-12-08 第九阶段实际执行：
 
-## 当前阶段
+- Release 全解决方案构建通过，0 警告、0 错误，含远程客户端/服务端新组件 Page 及共享代码编译。
+- 独立 `ng-overview`、`annotation`、`interaction` 专项通过；新专项先观察组件缺失失败，再验证实际日期/筛选/计数、完整批次请求、旧菜单、多实例、卸载取消行为。
+- 212 项完整冒烟通过：`artifacts/stage-9-smoke.log`。
+- 完整 WPF 回归退出码 0：`artifacts/stage-9-wpf.log`，包含新组件及原有 NG 标注、复制、跨日定位、普通关窗、容器复用和服务端共用表单。
+- 独立只读审查未发现确凿值得修复的问题；git diff --check、新文件空白及文档链接检查通过。窗口测试串行运行。
 
-后续局部修复：用户反馈长客户端更新说明使通用确认框撑出屏幕。新增 `RemoteFiles.Client/Updates/UpdateConfirmationWindow.cs`，固定 480×420 DIP（受工作区限制），版本摘要/按钮固定，正文只读且内部滚动。MainWindow 的更新确认改用此窗，不改下载或发布协议。Release 构建 0 警告、0 错误，`client-services` 专项新增 200 行长说明的滚动/按钮可见性检查并通过。本次没有重新发布客户端包，已有更新包不包含此修复；用户已反馈手动更新了服务端。
+此前收尾代码的历史验证（不要代替后续新修改的验证）：
 
-第四阶段已完成，详见 `docs/superpowers/plans/2026-12-07-stage-4-io-performance.md`。没有提交、发布或修改线上。浏览器与图片窗口仍有界面代码，项目尚未全面转成 MVVM；本轮有服务端及 SQL 修改，必须部署新服务端才能获得服务器侧收益。
+- `dotnet build .\FileTransfer.sln -c Release -v quiet`：通过，0 警告、0 错误；包含共享代码两端编译。
+- `dotnet run --project .\Transfer.SmokeTests -c Release --no-build`：212 项通过，日志 `artifacts/closeout-smoke.log`。
+- `dotnet run --project .\Transfer.WindowTests -c Release --no-build`：完整回归通过，退出码 0，日志 `artifacts/closeout-wpf.log`。覆盖发布说明、缩略图关闭、窗口缩放输入与非法值恢复、过滤/导航、图像和原文件复制等。
+- `viewer-state`、`client-services` 专项先观察新增失败，再修复并通过；红/绿日志在 `artifacts/closeout-*-red.log`、`closeout-*-green.log`。测试临时 Git 仓库只读对象清理已修正。
+- 独立只读静态审查未发现新的确凿问题；git diff --check 通过。窗口回归串行运行。
 
-第四阶段的明确边界：首次目录扫描仍是枚举和自然排序，后续页最多复用 10 秒快照；每服务实例最多缓存 8 个目录和 100,000 条目，首屏/主动刷新及本程序写入会失效。报表仍在筛选结果中做客户端分页，完整数据库分页尚未实现。下一阶段若继续性能工作，应先设计总数、完整筛选选项、稳定排序、数据库分页及旧服务端回退，再实施；未经明确发布授权不写线上。
+以上不是生产压测或线上部署证据。没有生产 Oracle 执行计划、真实数据总数及大范围性能基线；第六、七阶段未实施。图片悬停历史上曾一次超时，后续专项/完整回归通过，没有根因证据，不能写成已定位修复。
 
-兼容策略：报表新增可选 ReportFilter，旧客户端照常使用原接口，新客户端连接旧服务端仍做客户端筛选；新范围命令仅遇到“未知命令”时回退逐日查询，数据库错误/超时不回退。支持范围的新服务端在旧仓储上也可逐日聚合；Oracle 实现一次范围 SQL。协议版本与现有命令保持不变。
+早期失败测试的一个临时 Git 仓库/日志目录仍在测试 bin 输出下，清理被自动审批策略拦截；具体路径见收尾计划。它不在 Git 提交范围，不影响最终回归；后续成功测试自身的暂存清理已恢复正常。
 
-关键路径：
+## 仍需明确的边界
+
+- 渐进式 MVVM，并非全项目全面 MVVM。View 保留控件、焦点、鼠标、主题和原生同步回调；不要按文件行数机械拆分或增加空接口。
+- NG 进度视图与样式已独立，宿主不再直接引用其日期/计数/列表控件；后续 UI 修改在 NgOverviewView 内完成。批次事件包含会话版本，不能恢复旧连接菜单执行；目录树及文件操作仍留在宿主，尚未继续拆分。
+- 缩略图及图片状态由 UI 上下文串行调用；解码在线程池，回到 UI 后更新缓存及绑定对象。
+- 目录首屏仍完整枚举和自然排序；后续页最多复用 10 秒快照，上限 8 个目录/100,000 条目，首屏/刷新新读，写操作失效，命中仍校验路径。
+- 上传最多 3 路接收，提交锁内重新校验并原子替换；其他长写操作未全部优化。
+- 报表仍在筛选结果中客户端分页，数据库原生分页未实现。不要恢复客户端扫描共享目录，也不要把数据库错误/超时吞成兼容回退。
+- 自动发布摘要只归纳变更涉及的功能区域，不会推断具体缺陷和修复效果；精确说明使用版本绑定草稿，在发布窗口核对。不能复制陈旧历史说明冒充本轮更改。
+- 当前包重开继续复用，只有明确创建新版本才构建；同版本不得换不同内容。
+
+## 关键路径
 
 - `RemoteFiles.Client/Infrastructure/ClientServices.cs`、`ClientSession.cs`：依赖入口与生命周期。
-- `RemoteFiles.Client/Reports/AnnotationReportViewModel.cs`、`IAnnotationReportQuery.cs`：报表状态和可替换数据边界。
-- `RemoteFiles.Client/Reports/AnnotationReportWindow.xaml.cs`：控件、选择与文本复制；`AnnotationReportQuery.cs`：现有远程查询实现。
-- `Shared/Browser/DirectoryNavigationState.cs`、`NgProgressViewModel.cs`：已有浏览器状态，优先复用。
-- `Shared/RemoteBrowser.xaml.cs`：浏览器 UI 及操作编排。
-- `Shared/ImageViewer.cs`：图片显示、缓存、预取和标注宿主。
-- `Shared/Browser/BrowserOperationState.cs`：操作互斥与取消；`Shared/Viewers/ImageLoadingService.cs`：解码、缓存和预取。
-- `Transfer.WindowTests/ClientServiceChecks.cs`：会话、DI、版本与关窗取消检查。
-- `Transfer.WindowTests/AnnotationReportWindowChecks.cs`：报表筛选、统计、分页、选择与取消回归。
-- `Transfer.WindowTests/ReportViewModelChecks.cs`、`ViewerStateChecks.cs`：新增无业务窗口状态行为检查，对应 `report-state`、`viewer-state` 分组。
-- `Transfer.Core/Remote/DirectorySnapshotCache.cs`、`RemoteFileStore.cs`：目录快照和分页接入，命中仍执行路径检查，返回独立条目避免扩展回调改写缓存。
-- `Transfer.Core/Remote/RemoteFileService.cs`：上传接收限制、暂存和持锁原子提交，目录失效，新范围命令。
-- `Transfer.Core/Remote/AnnotationReportFilter.cs`：共享筛选、可选仓储边界和逐日兼容聚合。
-- `Local/Annotations/OracleAnnotationSql.cs`、`OracleFailureAnalysisRepository.cs`：参数化筛选与按日期范围统计，未实连生产验证。
-- `Transfer.SmokeTests/RemotePerformanceChecks.cs`：17 项 I/O 专项，命令 `dotnet run --project .\Transfer.SmokeTests -c Release --no-build -- --performance-only`，已纳入完整冒烟。
+- `RemoteFiles.Client/Reports/AnnotationReportViewModel.cs`、`IAnnotationReportQuery.cs`、`AnnotationReportQuery.cs`：报表状态与查询边界。
+- `RemoteFiles.Client/Reports/AnnotationReportWindow.xaml.cs`：控件、行选择与局部文字复制。
+- `RemoteFiles.Client/Updates/UpdateConfirmationWindow.cs`：固定尺寸、正文滚动、摘要和按钮固定。
+- `RemoteFiles.Client/Publishing/LocalReleaseBuilder.cs`、`LocalReleaseSession.cs`：版本、草稿/摘要、构建及不可变发布记录。
+- `Shared/ImageViewer.cs`、`Shared/Viewers/`：导航/缩放、缩略图生命周期、图片读取与视图组件；图片复制保留双格式。
+- `Shared/RemoteBrowser.xaml.cs`、`Shared/Browser/`：浏览器编排、既有导航/NG 状态与树、路径、菜单视图辅助。
+- `Shared/Browser/NgOverviewView.xaml/.xaml.cs`、`NgProgressViewModel.cs`：独立 NG 控件/样式、事件和原有查询状态；宿主调用组件的 Render/ResetResult/FocusBatchAsync。
+- `Transfer.Core/Remote/DirectorySnapshotCache.cs`、`RemoteFileStore.cs`、`RemoteFileService.cs`：快照、上传接收和提交、范围命令。
+- `Transfer.Core/Remote/AnnotationReportFilter.cs`、`Local/Annotations/OracleAnnotationSql.cs`、`OracleFailureAnalysisRepository.cs`：共享筛选、仓储边界及参数化 SQL。
+- `Transfer.WindowTests/ClientServiceChecks.cs`、`ViewerStateChecks.cs`、`ImageViewerWindowChecks.cs`、`AnnotationWindowChecks.cs`：本轮及相关交互回归。
+- `Transfer.WindowTests/NgOverviewViewChecks.cs`：独立组件行为，`ng-overview` 分组；宿主集成测试使用 NgPart 从子 NameScope 查找内部控件。
+- `Transfer.SmokeTests/RemotePerformanceChecks.cs`：17 项 I/O 专项，已纳入完整冒烟。
 
-验证注意：图片悬停提示专项曾发生一次超时，没有修改悬停逻辑；串行图片专项、首轮和最终完整回归随后均通过。不要并行运行多个窗口回归进程，也不要把这次暂时未复现的现象写成已定位修复的产品缺陷。
+## 可直接交给下一智能体的提示
 
-## 发布与环境事实
-
-- 2026-12-07 只读查询时，181、183 的 9599 服务均分发 2.2.0，文件名和 SHA-256 与本地当前包相同；182 无法连接，不能宣称它已同步。
-- 处理更新弹窗反馈时只读核对，当前发布指针 `artifacts/publish/current-release.json` 已由用户另行创建的新版本切到 `artifacts/updates/2.2.1/manifest.json`。2.2.0 是前几阶段的历史状态，不要将指针改回旧版。未重新核实三台客户端分发版本是否全部相同，不能假定全部已发布。
-- 项目/Release 版本已为 2.2.0，用户当时仍运行旧 VS Debug 进程 2.1.3；需要停止调试并重新构建才能加载新代码，不能擅自终止用户进程。
-- 发布配置在 `RemoteFiles.Client/publishing.json`，不可随普通更新包分发，不要把本地配置、连接信息或凭证写入文档。
-- 工作区保留多轮未提交修改；旧根目录文件删除与新功能目录未跟踪是已执行搬迁，不要当作文件丢失恢复。
-
-## 可直接交给下一智能体的任务提示
-
-> 你在 D:\Code\RPAFileTransfer 协作。先读 AGENTS.md、docs/NEXT_AGENT.md 和当前阶段计划，再检查 git status 与实际代码。只执行用户本轮指定阶段，保留全部已有改动。沿现有边界渐进重构，保证标注、616 路径、报表选择复制、取消和更新恢复能力不回退。先用明确场景验证问题，再改实现；按项目规则完成 Release、必要专项及较大改动的冒烟/完整 WPF 回归。未经授权不提交、推送、发布、不改线上、不终止用户程序。完成后更新阶段计划和本交接文档，汇报实际结果及限制。不要仅凭命名删除 Transfer 项目、Local 源码、JSON 回退、旧协议或 COM/WPF 回调；任何历史产物删除都先验证目标路径和当前发布依赖。
+> 在 D:\Code\RPAFileTransfer 协作，先读 AGENTS.md、docs/NEXT_AGENT.md、docs/REFACTORING_ROADMAP.md 和当前阶段计划，再检查 Git 状态及实际代码。第五、八阶段收尾及第九阶段 NG 组件拆分完成，六、七阶段未执行，只做用户本轮授权的工作。保留未提交重构及本地配置；publishing.json 索引删除是停止跟踪，不要重新添加。NG 组件自有控件和 NameScope，复用已有模型，以带会话身份的事件交给宿主，不恢复主类跨层访问。遵守完整批次、616 兼容、报表复制、取消隔离及更新恢复边界，不能仅凭命名删除四个应用、Local 源码、JSON 回退或 COM/WPF 回调。先复现场景再修改，按范围执行实际验证并更新计划/交接。未经授权不提交、推送、发布、不改线上、不终止用户程序。历史包和测试结果不是当前运行事实，同版本包不能被重新构建覆盖，任何清理先验证绝对路径与当前发布依赖。
