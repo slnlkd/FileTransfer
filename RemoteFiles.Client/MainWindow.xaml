@@ -18,7 +18,7 @@
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="EditableToolbarComboBox.xaml" />
+                <ResourceDictionary Source="Controls/EditableToolbarComboBox.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <Style x:Key="ConnectToolbarButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}" />
             <Style x:Key="ConnectPrimaryButton" TargetType="Button" BasedOn="{StaticResource ConnectToolbarButton}">

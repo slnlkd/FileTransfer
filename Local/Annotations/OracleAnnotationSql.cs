@@ -30,25 +30,33 @@ internal static class OracleAnnotationSql
             "WHERE \"EQP_ID\" = :pEqp AND TRUNC(\"AUTOLINE_DATE\") = :pDate" +
             (batch is null ? "" : " AND TRIM(\"JOB_BATCH_NUMBER\") = :pBatch") + AnnotationOrder;
 
-    public static string SelectReport(string table, bool filterEquipment) => "SELECT " + AnnotationFields +
+    public static string SelectReport(string table, bool filterEquipment) => SelectReport(table, filterEquipment, new());
+
+    public static string SelectReport(string table, bool filterEquipment, Transfer.Core.Remote.RemoteAnnotationReportFilter filter) => "SELECT " + AnnotationFields +
             ",\"EQP_ID\",\"AUTOLINE_DATE\" FROM " + table +
             " WHERE \"AUTOLINE_DATE\" >= :pStart AND \"AUTOLINE_DATE\" < :pEnd" +
-            (filterEquipment ? " AND INSTR(UPPER(\"EQP_ID\"), UPPER(:pEquipment)) > 0" : "") + AnnotationOrder;
+            (filterEquipment ? " AND INSTR(UPPER(\"EQP_ID\"), UPPER(:pEquipment)) > 0" : "") +
+            (filter.EquipmentType.Length == 0 ? "" : Transfer.Core.Remote.RemoteAnnotationReportFilter.Is616(filter.EquipmentType)
+                ? " AND (UPPER(TRIM(\"EQP_TYPE\")) IN (N'616',N'DS616') OR INSTR(N'/' || UPPER(REPLACE(\"FILE_DIRECTORY\", N'\\', N'/')), N'/DS616/') > 0 OR INSTR(N'/' || UPPER(REPLACE(\"FILE_DIRECTORY\", N'\\', N'/')), N'/616/') > 0)"
+                : " AND INSTR(UPPER(\"EQP_TYPE\"), UPPER(:pType)) > 0") +
+            (filter.Batch.Length > 0 ? " AND INSTR(UPPER(\"JOB_BATCH_NUMBER\"), UPPER(:pBatchFilter)) > 0" : "") +
+            (filter.Person.Length > 0 ? " AND INSTR(UPPER(\"ANALYSIS_USER\"), UPPER(:pPerson)) > 0" : "") +
+            (filter.Category.Length > 0 ? " AND INSTR(UPPER(\"FAIL_TYPE\"), UPPER(:pCategory)) > 0" : "") + AnnotationOrder;
 
     public static string SelectStatistics(string table) => $"""
         WITH ng_batches AS (
-            SELECT DISTINCT "EquipmentNo" AS equipment, UPPER(TRIM("Parameter2")) AS batch
+            SELECT DISTINCT "EquipmentNo" AS equipment, TRUNC("AlignmentStartTime") AS batch_day, UPPER(TRIM("Parameter2")) AS batch
             FROM {ResultsTable}
             WHERE "AlignmentResult" = :pResult AND "AlignmentStartTime" >= :pStartTime
               AND "AlignmentStartTime" < :pEndTime AND TRIM("Parameter2") IS NOT NULL
               AND "EquipmentNo" IS NOT NULL
         ), marked AS (
-            SELECT "EQP_ID" AS equipment, UPPER(TRIM("JOB_BATCH_NUMBER")) AS batch,
+            SELECT "EQP_ID" AS equipment, TRUNC("AUTOLINE_DATE") AS batch_day, UPPER(TRIM("JOB_BATCH_NUMBER")) AS batch,
                    MIN(TRIM("EQP_TYPE")) AS equipment_type
             FROM {table}
             WHERE "AUTOLINE_DATE" >= :pStartDate AND "AUTOLINE_DATE" < :pEndDate
               AND TRIM("JOB_BATCH_NUMBER") IS NOT NULL
-            GROUP BY "EQP_ID", UPPER(TRIM("JOB_BATCH_NUMBER"))
+            GROUP BY "EQP_ID", TRUNC("AUTOLINE_DATE"), UPPER(TRIM("JOB_BATCH_NUMBER"))
         ), equipment_types AS (
             SELECT i."EquipmentNo" AS equipment, MIN(TRIM(t."Name")) AS equipment_type
             FROM "RCMDB"."RpaEquipmentInfos" i
@@ -58,7 +66,7 @@ internal static class OracleAnnotationSql
             SELECT UPPER(COALESCE(TO_NCHAR(e.equipment_type), TO_NCHAR(m.equipment_type), N'未知机型')) AS equipment_type,
                    CASE WHEN m.batch IS NULL THEN 0 ELSE 1 END AS is_marked
             FROM ng_batches n
-            LEFT JOIN marked m ON m.equipment = n.equipment AND m.batch = n.batch
+            LEFT JOIN marked m ON m.equipment = n.equipment AND m.batch_day = n.batch_day AND m.batch = n.batch
             LEFT JOIN equipment_types e ON e.equipment = n.equipment
         ), normalized AS (
             SELECT CASE WHEN equipment_type = N'DS616' THEN N'616' ELSE equipment_type END AS equipment_type, is_marked

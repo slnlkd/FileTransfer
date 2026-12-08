@@ -7,6 +7,7 @@ namespace Transfer.Core.Remote;
 
 public sealed class RemoteFileStore
 {
+    private readonly DirectorySnapshotCache listings;
     public const int TextLimit = 10 * 1024 * 1024;
     public const long ImageLimit = 64 * 1024 * 1024;
     public string Root { get; }
@@ -16,6 +17,7 @@ public sealed class RemoteFileStore
         Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         if (!Directory.Exists(Root)) throw new DirectoryNotFoundException(Root);
         CheckLink(Root);
+        listings = new((path, ct) => List(path, ct), path => Directory.GetLastWriteTimeUtc(Resolve(path)));
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
     // 只接受相对共享根目录的路径；拒绝目录穿越、绝对路径、NTFS 数据流和链接跳转。
@@ -41,14 +43,19 @@ public sealed class RemoteFileStore
     {
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("不允许访问链接或重解析点：" + path);
     }
-    public RemoteEntry[] List(string relative)
+    internal RemoteEntry[] ListForRequest(string relative, int skip, int take, CancellationToken ct) =>
+        take > 0 ? listings.Get(relative, skip > 0, ct) : List(relative, ct);
+    internal void InvalidateListings() => listings.Invalidate();
+    public RemoteEntry[] List(string relative, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         string directory = Resolve(relative);
         return Directory.EnumerateFileSystemEntries(directory).Where(p => (File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0)
             .Where(p => !Path.GetFileName(p).StartsWith(".remote-upload-", StringComparison.OrdinalIgnoreCase))
             .Where(p => !Path.GetFileName(p).StartsWith(".remote-archive-", StringComparison.OrdinalIgnoreCase))
             .Select(p =>
             {
+                ct.ThrowIfCancellationRequested();
                 bool dir = Directory.Exists(p);
                 var info = new FileInfo(p);
                 return new RemoteEntry(Path.GetFileName(p), Path.GetRelativePath(Root, p).Replace('\\', '/'), dir,

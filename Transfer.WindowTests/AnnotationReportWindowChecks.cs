@@ -288,6 +288,21 @@ internal static partial class RemoteWindowChecks
             throw new Exception("诊断应返回业务模板，摘要不得包含连接串");
         const string keyExpression = """RAWTOHEX("Id")""";
         string reportSql = OracleSql.SelectReport("RCMDB.AUTOLINEFAILUREANALYSISLOG", false);
+        var filter = new RemoteAnnotationReportFilter("AR7000", "181_3", "x' OR 1=1 --", "模糊");
+        string filteredSql = OracleSql.SelectReport("RCMDB.AUTOLINEFAILUREANALYSISLOG", true, filter);
+        using (var parameters = new Oracle.ManagedDataAccess.Client.OracleCommand())
+        {
+            OracleRepository.BindReportFilters(parameters, filter);
+            if (filteredSql.Contains(filter.Person, StringComparison.Ordinal)
+                || !new[] { ":pType", ":pBatchFilter", ":pPerson", ":pCategory" }.All(name => filteredSql.Contains(name, StringComparison.Ordinal))
+                || parameters.Parameters.Count != 4 || !Equals(parameters.Parameters["pPerson"].Value, filter.Person))
+                throw new Exception("报表筛选必须绑定参数，不得拼接用户输入");
+        }
+        string rangeSql = OracleSql.SelectStatistics("RCMDB.AUTOLINEFAILUREANALYSISLOG");
+        if (!rangeSql.Contains("TRUNC(\"AlignmentStartTime\") AS batch_day", StringComparison.Ordinal)
+            || !rangeSql.Contains("TRUNC(\"AUTOLINE_DATE\") AS batch_day", StringComparison.Ordinal)
+            || !rangeSql.Contains("m.batch_day = n.batch_day", StringComparison.Ordinal))
+            throw new Exception("范围统计必须按机台、日期、完整批次分组关联，不能合并跨日同名批次");
         if (!reportSql.Contains("""WHERE "AUTOLINE_DATE" >= :pStart AND "AUTOLINE_DATE" < :pEnd""", StringComparison.Ordinal)
             || reportSql.Contains(":pEquipment", StringComparison.Ordinal)
             || !OracleSql.SelectReport("RCMDB.AUTOLINEFAILUREANALYSISLOG", true)

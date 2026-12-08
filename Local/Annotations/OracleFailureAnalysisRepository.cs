@@ -12,7 +12,8 @@ namespace RemoteFiles.Server;
 /// 表名在运行时从 all_tables 解析（兼容全大写/混合大小写、不同 schema），
 /// 字典读 RpaDataItems(ItemCode=ExceptionType / ExceptionSol) + RpaDataItemDetails。
 /// </summary>
-internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepository, INgAnnotationRepository, IAnnotationStatisticsRepository
+internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepository, INgAnnotationRepository,
+    IAnnotationStatisticsRepository, IAnnotationStatisticsRangeRepository, IFilteredAnnotationReportRepository
 {
     internal const string CategoryItemCode = "ExceptionType";
     internal const string PlanItemCode = "ExceptionSol";
@@ -49,17 +50,23 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         return items.ToArray();
     }
 
+    public IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter, CancellationToken ct) =>
+        ReadReportAsync(start, endExclusive, equipmentFilter, new(), ct);
+
     public async IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime start, DateTime endExclusive, string equipmentFilter,
+        RemoteAnnotationReportFilter filter,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
         bool filterEquipment = equipmentFilter.Length > 0;
-        string sql = OracleAnnotationSql.SelectReport(await TableAsync(connection, ct), filterEquipment);
+        filter = filter.Normalize();
+        string sql = OracleAnnotationSql.SelectReport(await TableAsync(connection, ct), filterEquipment, filter);
         await using var command = Create(connection, sql);
         command.Parameters.Add("pStart", OracleDbType.Date).Value = start;
         command.Parameters.Add("pEnd", OracleDbType.Date).Value = endExclusive;
         if (filterEquipment)
             command.Parameters.Add("pEquipment", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = equipmentFilter;
+        BindReportFilters(command, filter);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             yield return ReadAnnotation(reader, Text(reader, 8), reader.GetDateTime(9));
@@ -73,16 +80,25 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
             reader.IsDBNull(4) ? null : reader.GetDateTime(4), image);
     }
 
-    public async Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime date, CancellationToken ct)
+    internal static void BindReportFilters(OracleCommand command, RemoteAnnotationReportFilter filter)
     {
-        var end = date.AddDays(1);
+        if (filter.EquipmentType.Length > 0 && !RemoteAnnotationReportFilter.Is616(filter.EquipmentType))
+            command.Parameters.Add("pType", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = filter.EquipmentType;
+        if (filter.Batch.Length > 0) command.Parameters.Add("pBatchFilter", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = filter.Batch;
+        if (filter.Person.Length > 0) command.Parameters.Add("pPerson", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = filter.Person;
+        if (filter.Category.Length > 0) command.Parameters.Add("pCategory", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = filter.Category;
+    }
+
+    public Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime date, CancellationToken ct) => ReadStatisticsAsync(date, date.AddDays(1), ct);
+    public async Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime start, DateTime endExclusive, CancellationToken ct)
+    {
         await using var connection = await OpenAsync(ct);
         await using var command = Create(connection, OracleAnnotationSql.SelectStatistics(await TableAsync(connection, ct)));
         command.Parameters.Add("pResult", OracleDbType.NVarchar2, 50).Value = "N";
-        command.Parameters.Add("pStartTime", OracleDbType.TimeStamp).Value = date;
-        command.Parameters.Add("pEndTime", OracleDbType.TimeStamp).Value = end;
-        command.Parameters.Add("pStartDate", OracleDbType.Date).Value = date;
-        command.Parameters.Add("pEndDate", OracleDbType.Date).Value = end;
+        command.Parameters.Add("pStartTime", OracleDbType.TimeStamp).Value = start;
+        command.Parameters.Add("pEndTime", OracleDbType.TimeStamp).Value = endExclusive;
+        command.Parameters.Add("pStartDate", OracleDbType.Date).Value = start;
+        command.Parameters.Add("pEndDate", OracleDbType.Date).Value = endExclusive;
         var statistics = new List<RemoteAnnotationStatistics>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

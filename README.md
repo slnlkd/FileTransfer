@@ -117,11 +117,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-ng.ps1
 
 在 GitHub 的 **Actions → 内网发版与 CI → Run workflow** 中填写客户端版本和更新说明。流水线运行 Release 构建、冒烟测试和完整 WPF 回归，通过后可下载 `FileTransfer.Client-<版本>-update` 产物。勾选「同时生成服务端部署包」时，还会生成单独的服务端 ZIP，版本沿用服务端项目版本。
 
-发布和日常使用共用同一个客户端。需要发布时，在 `RemoteFiles.Client` 项目目录创建 `publishing.json`，保存下面的内容，然后从仓库内的构建输出运行客户端。解决方案资源管理器会在 `RemoteFiles.Client` 项目下显示这份文件。保留它作为本地未跟踪配置。
+发布和日常使用共用同一个客户端。需要发布时，在 `RemoteFiles.Client` 项目目录创建 `publishing.json`，保存下面的内容。解决方案资源管理器会在 `RemoteFiles.Client` 项目下显示这份文件。保留它作为本地未跟踪配置。从独立安装目录运行时，将配置放到 `FileTransfer.Client.exe` 同目录，并设置 `sourceDirectory` 指向本机源码仓库，例如 `D:\\Code\\RPAFileTransfer`。程序优先读取自身目录的配置，没有时读取源码项目的配置。相对源码路径以配置所在目录为基准；配置不会随普通更新包分发，修改开关后需重启客户端。
 
 ```json
 {
   "enabled": true,
+  "sourceDirectory": "D:\\Code\\RPAFileTransfer",
   "servers": [
     { "host": "10.100.40.181", "port": 9599, "directory": "FileTransfer.Server/updates" },
     { "host": "10.100.40.182", "port": 9599, "directory": "FileTransfer.Server/updates" },
@@ -130,7 +131,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-ng.ps1
 }
 ```
 
-点击「发布更新」先显示本地准备进度，生成版本号和发布说明，再执行 Release 构建、冒烟检查和打包。完成后打开发布窗口，上方显示固定的版本和说明，下方按名称和 IP 列出服务器。点击各台右侧的「发布」，确认后打开该台上传进度，100% 时提示成功，关闭提示后返回列表，按钮显示「已发布」。各台复用同一个包。名称可通过配置中的 `name` 修改，端口和共享目录通过 `port`、`directory` 修改。工作区有 Git 更改时优先使用 Local/release-notes.txt 中按功能分组的发布说明草稿，每次发布前维护本轮功能要点；没有草稿时列出 Git 更改。工作区没有更改时使用最近一条 Git 提交说明。执行构建的电脑需要 .NET SDK、PowerShell 7、Git 和可用的源码目录。首次建立 `updates` 和清单时可用下面的本地安装脚本。
+客户端源码按功能归组：`Publishing` 为发布流程，`Reports` 为标注报表，`Updates` 为自动更新，`Controls` 为控件，`Settings` 为连接配置，`Diagnostics` 为日志窗口。`Infrastructure/ClientServices.cs` 在应用启动时通过依赖注入容器统一组装配置、更新、网络端点工厂、连接会话和主窗口，应用退出释放容器。`ClientSession` 管理当前连接及取消令牌，重连和关窗会取消旧请求；取消关闭时会话保持有效。窗口标题和更新比较读取客户端自身程序集版本。
+
+报表查询、筛选、排序和分页由 `Reports/AnnotationReportViewModel.cs` 管理，通过 `IAnnotationReportQuery` 接收数据，默认工厂在 ClientServices 注册。共享浏览器的互斥及取消由 `BrowserOperationState` 管理，图片解码、200 MiB LRU 缓存和相邻预取由 `Shared/Viewers/ImageLoadingService.cs` 管理。状态与缓存边界可通过 `report-state` 和 `viewer-state` 专项验证，无需打开业务窗口。
+
+服务端后续目录分页使用最多 10 秒、8 个目录及合计 100,000 条目的快照缓存，首屏请求重新扫描；本程序写入会主动失效，外部目录变动通过目录修改时间与到期策略检查。首次扫描仍需枚举与自然排序，不是文件系统原生分页。上传最多 3 路并发接收，接收和校验在全局写锁外进行，持锁重新验证并提交，旧文件在失败时保留。
+
+新客户端可把机型、批次、分析人员和分类作为可选报表筛选发送到服务端，Oracle 使用参数绑定下推，服务端统一复核匹配规则。范围统计以机台、日期、完整批次去重，一次仓储/SQL 查询覆盖所选日期；连接旧服务端时仅在明确不支持范围命令后回退逐日查询，每个端点实例只探测一次。旧客户端继续使用原接口，新客户端连接旧服务端也保留客户端筛选。需要更新服务端才能获得服务器侧优化；本轮报表仍在筛选后的结果中分页，完整数据库分页需另行设计。可用冒烟参数 `--performance-only` 验证 I/O 行为，不代表已完成生产 Oracle 压测。
+
+共享代码通过项目链接归入 `Infrastructure`、`Viewers`、`Annotations` 等分组，实体文件仍由 `Shared` 维护。`publishing.json` 保留在项目根目录；日志配置虽然显示在 `Settings` 下，构建及部署后仍位于程序同目录。智能体协作约定见 `AGENTS.md`，当前阶段与交接提示见 `docs/NEXT_AGENT.md`。
+
+首次点击「发布更新」显示本地准备进度，生成版本号和发布说明，再执行 Release 构建、冒烟检查和打包。完成后打开发布窗口，上方显示固定的版本和说明，下方按名称和 IP 列出服务器。点击各台右侧的发布图标，确认后打开该台上传进度，完成时提示成功并返回列表。
+
+当前发布记录保存在 `artifacts/publish/current-release.json`，关闭窗口或重启客户端后再次点击「发布更新」，继续使用原来的版本、说明和更新包。窗口会核对各台服务器的版本、文件名和 SHA-256，内容一致时显示已发布图标。首次没有发布记录时会接续本地已有的最新有效更新包。只有点击「创建新版本」才重新构建，可以使用建议的下一个补丁版本，也可以输入 `2.2`，自动规范为 `2.2.0`。新版本必须高于本地和已读取的服务器版本；构建成功后才替换当前发布记录。各台服务器始终复用当前发布的同一个包。
+
+名称可通过配置中的 `name` 修改，端口和共享目录通过 `port`、`directory` 修改。工作区有 Git 更改时优先使用 Local/release-notes.txt 中按功能分组的发布说明草稿，每次发布前维护本轮功能要点；没有草稿时列出 Git 更改。工作区没有更改时使用最近一条 Git 提交说明。执行构建的电脑需要 .NET SDK、PowerShell 7、Git 和可用的源码目录。首次建立 `updates` 和清单时可用下面的本地安装脚本。
 
 也可以将客户端产物的外层 ZIP 解压一次，在能写入服务端 `updates` 目录的电脑上运行：
 

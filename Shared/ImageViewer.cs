@@ -1,5 +1,4 @@
 using System.IO;
-using System.Diagnostics;
 using System.Collections.Specialized;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -93,9 +92,7 @@ public sealed class ImageViewer : Window
     private readonly Slider zoomSlider = new();
     private readonly System.Windows.Shapes.Path fullscreenIcon;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly Dictionary<string, BitmapSource> imageCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly LinkedList<string> cacheOrder = new();
-    private const long CacheLimitBytes = 200L * 1024 * 1024;
+    private readonly ImageLoadingService imageLoader;
     private readonly ObservableCollection<ImageThumbItem> thumbs = [];
     private readonly ListBox thumbList = new();
     private readonly Dictionary<string, BitmapSource> thumbCache = new(StringComparer.OrdinalIgnoreCase);
@@ -108,10 +105,7 @@ public sealed class ImageViewer : Window
     private const int ThumbScrollDuration = 220;
     private bool syncingThumb;
     private bool syncingAnnotation;
-    private Task<BitmapSource?>? prefetchTask;
-    private string? prefetchPath;
     private CancellationTokenSource? loadCancel;
-    private long cacheBytes;
     private int loadVersion;
     private int index;
     private double zoom = 1;
@@ -130,6 +124,7 @@ public sealed class ImageViewer : Window
     {
         UseDarkTheme();
         this.client = client;
+        imageLoader = new(client.ReadImageAsync);
         this.annotation = annotation;
         // 标注模式保持传入顺序（与文件列表一致）；普通查看按创建时间排序。
         this.images = annotation is null
@@ -503,7 +498,7 @@ public sealed class ImageViewer : Window
                 && (annotation is null || stage.IsKeyboardFocusWithin || annotationList?.IsKeyboardFocusWithin == true))
             {
                 e.Handled = true;
-                await RunImageActionAsync(images[index], openInPaint: false);
+                await CopyImageAsync(images[index]);
             }
             else if (e.Key == Key.Escape && fullscreen) { e.Handled = true; ToggleFullscreen(); }
             else if (e.Key == Key.F11) { e.Handled = true; ToggleFullscreen(); }
@@ -511,7 +506,7 @@ public sealed class ImageViewer : Window
             else if (ctrl && e.Key is Key.OemMinus or Key.Subtract) { e.Handled = true; ZoomAtCenter(zoom / 1.15); }
         };
         Closing += (_, e) => { e.Cancel = annotationWriting || !ConfirmDiscard("关闭窗口"); };
-        Closed += (_, _) => { lifetime.Cancel(); loadCancel?.Cancel(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
+        Closed += (_, _) => { lifetime.Cancel(); loadCancel?.Cancel(); imageLoader.Dispose(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
         UpdateZoomUi();
     }
 
@@ -531,7 +526,7 @@ public sealed class ImageViewer : Window
         var copy = Item("复制", "IconRestoreGeometry");
         copy.InputGestureText = "Ctrl+C";
         menu.Items.Add(copy);
-        copy.Click += async (_, _) => await RunImageActionAsync(target ?? images[index], openInPaint: false);
+        copy.Click += async (_, _) => await CopyImageAsync(target ?? images[index]);
         menu.Opened += (_, _) =>
         {
             target = images[index];
@@ -540,7 +535,7 @@ public sealed class ImageViewer : Window
         return menu;
     }
 
-    private async Task RunImageActionAsync(RemoteEntry entry, bool openInPaint)
+    private async Task CopyImageAsync(RemoteEntry entry)
     {
         if (imageActionBusy || lifetime.IsCancellationRequested) return;
         imageActionBusy = true;
@@ -548,39 +543,32 @@ public sealed class ImageViewer : Window
         try
         {
             string file = await PrepareImageFileAsync(entry, lifetime.Token);
-            if (openInPaint)
+            var bitmap = await Task.Run(() =>
             {
-                using var process = Process.Start(CreatePaintStartInfo(file));
-            }
-            else
-            {
-                var bitmap = await Task.Run(() =>
-                {
-                    using var stream = File.OpenRead(file);
-                    var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                    // 独立像素源可由 WPF 正确序列化为剪贴板 DIB，避免解码帧延迟导出失败。
-                    var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
-                    int stride = checked(converted.PixelWidth * 4);
-                    var pixels = new byte[checked(stride * converted.PixelHeight)];
-                    converted.CopyPixels(pixels, stride, 0);
-                    var result = BitmapSource.Create(converted.PixelWidth, converted.PixelHeight,
-                        converted.DpiX, converted.DpiY, PixelFormats.Bgra32, null, pixels, stride);
-                    result.Freeze();
-                    return result;
-                }, lifetime.Token);
-                lifetime.Token.ThrowIfCancellationRequested();
-                var data = new DataObject();
-                data.SetImage(bitmap);
-                data.SetFileDropList(new StringCollection { file });
-                Clipboard.SetDataObject(data, true);
-                Toast.Show(this, "已复制 " + entry.Name, ToastKind.Success);
-            }
+                using var stream = File.OpenRead(file);
+                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                // 独立像素源可由 WPF 正确序列化为剪贴板 DIB，避免解码帧延迟导出失败。
+                var converted = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+                int stride = checked(converted.PixelWidth * 4);
+                var pixels = new byte[checked(stride * converted.PixelHeight)];
+                converted.CopyPixels(pixels, stride, 0);
+                var result = BitmapSource.Create(converted.PixelWidth, converted.PixelHeight,
+                    converted.DpiX, converted.DpiY, PixelFormats.Bgra32, null, pixels, stride);
+                result.Freeze();
+                return result;
+            }, lifetime.Token);
+            lifetime.Token.ThrowIfCancellationRequested();
+            var data = new DataObject();
+            data.SetImage(bitmap);
+            data.SetFileDropList(new StringCollection { file });
+            Clipboard.SetDataObject(data, true);
+            Toast.Show(this, "已复制 " + entry.Name, ToastKind.Success);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            Log.Warning(ex, "图片右键操作失败；路径 {RemotePath}，画图 {OpenInPaint}", entry.Path, openInPaint);
-            Toast.Show(this, (openInPaint ? "打开画图失败：" : "复制失败：") + ex.Message, ToastKind.Danger, 4000);
+            Log.Warning(ex, "图片复制失败；路径 {RemotePath}", entry.Path);
+            Toast.Show(this, "复制失败：" + ex.Message, ToastKind.Danger, 4000);
         }
         finally { imageActionBusy = false; }
     }
@@ -605,13 +593,6 @@ public sealed class ImageViewer : Window
         await client.DownloadFileAsync(entry.Path, file, ct: ct);
         ct.ThrowIfCancellationRequested();
         return file;
-    }
-
-    private static ProcessStartInfo CreatePaintStartInfo(string file)
-    {
-        var start = new ProcessStartInfo("mspaint.exe") { UseShellExecute = true };
-        start.ArgumentList.Add(file);
-        return start;
     }
 
     // ---------------- 标注模式：左栏图片列表 + 右栏标注面板 ----------------
@@ -1428,7 +1409,7 @@ public sealed class ImageViewer : Window
     private void EnsureThumb(ImageThumbItem item)
     {
         if (item.Thumbnail is not null) return;
-        if (imageCache.TryGetValue(item.Path, out var full))
+        if (imageLoader.TryGetCached(item.Path, out var full))
         {
             var thumb = CreateThumb(full);
             thumbCache[item.Path] = thumb;
@@ -1609,90 +1590,10 @@ public sealed class ImageViewer : Window
         infoPanel.ToolTip = $"{images[index].Name}\n{annotation?.DisplayPath ?? CurrentPath}\n创建：{images[index].CreatedLocal:yyyy.MM.dd HH:mm}";
     }
 
-    private static BitmapSource Decode(byte[] bytes)
-    {
-        // 只对超大图片做降采样，避免小图被 DecodePixelWidth 放大导致尺寸和实际大小错误。
-        using var probe = new MemoryStream(bytes, writable: false);
-        var decoder = BitmapDecoder.Create(probe, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-        int width = decoder.Frames[0].PixelWidth;
-        using var stream = new MemoryStream(bytes, writable: false);
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        if (width > 2400) bitmap.DecodePixelWidth = 2400;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        bitmap.Freeze();
-        return bitmap;
-    }
+    private Task<BitmapSource> LoadImageAsync(string path, CancellationToken ct) => imageLoader.GetAsync(path, ct);
 
-    private void CacheImage(string path, BitmapSource bitmap)
-    {
-        if (imageCache.Remove(path, out var old)) cacheBytes -= Estimate(old);
-        imageCache[path] = bitmap;
-        cacheOrder.Remove(path);
-        cacheOrder.AddFirst(path);
-        cacheBytes += Estimate(bitmap);
-        while (cacheBytes > CacheLimitBytes && cacheOrder.Last is { } oldest)
-        {
-            cacheOrder.RemoveLast();
-            if (imageCache.Remove(oldest.Value, out var evicted)) cacheBytes -= Estimate(evicted);
-        }
-    }
-
-    private void TouchCache(string path)
-    {
-        cacheOrder.Remove(path);
-        cacheOrder.AddFirst(path);
-    }
-
-    private static long Estimate(BitmapSource bitmap) => bitmap.PixelWidth * (long)bitmap.PixelHeight * 4;
-
-    // 命中缓存直接返回；正在预取的图片复用同一个请求，避免重复下载和取消日志。
-    private async Task<BitmapSource> LoadImageAsync(string path, CancellationToken ct)
-    {
-        if (imageCache.TryGetValue(path, out var cached)) { TouchCache(path); return cached; }
-        if (prefetchTask is { } task && prefetchPath == path)
-        {
-            if (await task is { } prefetched) return prefetched;
-        }
-        byte[] bytes = await client.ReadImageAsync(path, ct);
-        var bitmap = await Task.Run(() => Decode(bytes), ct);
-        CacheImage(path, bitmap);
-        return bitmap;
-    }
-
-    private void StartPrefetch()
-    {
-        if (prefetchTask is { IsCompleted: false }) return;
-        foreach (int offset in new[] { 1, -1 })
-        {
-            int target = index + offset;
-            if (target < 0 || target >= images.Length) continue;
-            string path = images[target].Path;
-            if (imageCache.ContainsKey(path)) continue;
-            prefetchPath = path;
-            prefetchTask = PrefetchOneAsync(path, lifetime.Token);
-            return;
-        }
-    }
-
-    private async Task<BitmapSource?> PrefetchOneAsync(string path, CancellationToken token)
-    {
-        try
-        {
-            byte[] bytes = await client.ReadImageAsync(path, token);
-            var bitmap = await Task.Run(() => Decode(bytes), token);
-            CacheImage(path, bitmap);
-            return bitmap;
-        }
-        catch (OperationCanceledException) { return null; }
-        catch (Exception ex) { Log.Debug(ex, "图片预取失败；路径 {RemotePath}", path); return null; }
-        finally
-        {
-            if (prefetchPath == path) { prefetchTask = null; prefetchPath = null; }
-        }
-    }
+    private void StartPrefetch() => imageLoader.Prefetch(new[] { index + 1, index - 1 }
+        .Where(target => target >= 0 && target < images.Length).Select(target => images[target].Path));
 
     private static string FormatSize(long bytes)
     {

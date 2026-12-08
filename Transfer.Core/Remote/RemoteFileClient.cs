@@ -9,7 +9,7 @@ public sealed class RemoteFileClient(string host, int port)
     public int Port => port;
     public int ServerProtocolVersion { get; private set; }
     public string? ProtocolWarning { get; private set; }
-    public void ClearProtocolWarning() => ProtocolWarning = null;
+    private int statisticsRangeSupport;
     public async Task<RemoteNgDay[]> GetNgOverviewAsync(string path, DateTime start, DateTime end, CancellationToken ct = default)
     {
         var response = await CallAsync(new("ng-overview", path, StartDate: start.Date, EndDate: end.Date), ct);
@@ -49,6 +49,11 @@ public sealed class RemoteFileClient(string host, int port)
                     await Task.Delay(500, ct);
                 }
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            log.Debug("远程文件操作已取消");
+            throw;
         }
         catch (Exception ex)
         {
@@ -339,11 +344,30 @@ public sealed class RemoteFileClient(string host, int port)
             throw new IOException("请更新服务端以查看 NG 统计。", ex);
         }
     }
+    public async Task<RemoteAnnotationStatistics[]> GetAnnotationStatisticsAsync(DateTime start, DateTime end, CancellationToken ct = default)
+    {
+        start = start.Date; end = end.Date;
+        if (end < start || (end - start).Days >= 31 || end == DateTime.MaxValue.Date)
+            throw new IOException("请选择有效的统计日期，范围最多 31 天。");
+        if (Volatile.Read(ref statisticsRangeSupport) >= 0)
+        {
+            try
+            {
+                var response = await CallAsync(new("annotation-statistics-range", StartDate: start, EndDate: end), ct).ConfigureAwait(false);
+                var rows = response.AnnotationStatistics ?? throw new IOException("服务端未返回 NG 统计。");
+                Volatile.Write(ref statisticsRangeSupport, 1);
+                return rows;
+            }
+            catch (IOException ex) when (ex.Message == "未知的文件管理命令") { Volatile.Write(ref statisticsRangeSupport, -1); }
+        }
+        return await AnnotationStatistics.ReadDaysAsync(start, end.AddDays(1), GetAnnotationStatisticsAsync, ct).ConfigureAwait(false);
+    }
+
     public async Task<RemoteAnnotation[]> GetAnnotationReportAsync(DateTime start, DateTime end, string equipmentFilter,
-        IProgress<int>? progress = null, CancellationToken ct = default)
+        IProgress<int>? progress = null, CancellationToken ct = default, RemoteAnnotationReportFilter? filter = null)
     {
         var request = new RemoteRequest("annotation-report", Text: equipmentFilter, StartDate: start, EndDate: end,
-            Protocol: RemoteProtocol.Version);
+            Protocol: RemoteProtocol.Version) { ReportFilter = filter?.Normalize() };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var idleTimeout = TimeSpan.FromMinutes(2);
         try

@@ -7,6 +7,7 @@ namespace RemoteFiles.Client;
 
 public partial class App : LoggedApplication
 {
+    private ClientServices? services;
     public App() : base("RemoteFiles.Client") { }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -15,6 +16,23 @@ public partial class App : LoggedApplication
         if (!string.IsNullOrEmpty(localAppData))
             MigrateLegacySettings(Path.Combine(localAppData, "FileTransferDemo"), AppContext.BaseDirectory);
         base.OnStartup(e);
+        try
+        {
+            services = ClientServices.Create(Transfer.Core.AppLogging.GetSettingsPath("remote-client.json"));
+            MainWindow = services.CreateMainWindow();
+            MainWindow.Show();
+        }
+        catch
+        {
+            services?.Dispose();
+            throw;
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { services?.Dispose(); }
+        finally { base.OnExit(e); }
     }
 
     internal static void MigrateLegacySettings(string sourceDirectory, string targetDirectory)

@@ -63,6 +63,7 @@ public record RemoteRequest(string Command, string Path = "", string? Text = nul
     public string? CategoryDictionaryId { get; init; }
     public string? AnnotationId { get; init; }
     public DateTime? AnnotationTime { get; init; }
+    public RemoteAnnotationReportFilter? ReportFilter { get; init; }
     public string? PreviousCategory { get; init; }
     public string? PreviousPlan { get; init; }
     public string? PreviousNote { get; init; }

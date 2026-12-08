@@ -18,6 +18,24 @@ internal sealed record PublishingServer(string Host, int Port, string Directory,
 
 internal sealed record LocalPublishingSettings(bool Enabled = false, string? SourceDirectory = null, PublishingServer[]? Servers = null)
 {
+    internal string ResolveSourceDirectory(string settingsPath, string repository)
+    {
+        if (string.IsNullOrWhiteSpace(SourceDirectory))
+        {
+            if (LocalReleaseBuilder.IsRepository(repository)) return repository;
+            throw new IOException("请在 publishing.json 中设置 sourceDirectory，指向包含 FileTransfer.sln 的源码目录。");
+        }
+        string root;
+        try { root = Path.GetFullPath(SourceDirectory, Path.GetDirectoryName(Path.GetFullPath(settingsPath))!); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            throw new IOException("publishing.json 中的 sourceDirectory 路径无效。", ex);
+        }
+        if (!LocalReleaseBuilder.IsRepository(root))
+            throw new IOException("sourceDirectory 必须指向包含 FileTransfer.sln 和 Local/publish-update.ps1 的源码目录。");
+        return root;
+    }
+
     internal PublishingServer[] GetServers()
     {
         if (Servers is not { Length: > 0 }) throw new IOException("请在 publishing.json 中配置 servers。");

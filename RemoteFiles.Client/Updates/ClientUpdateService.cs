@@ -7,8 +7,15 @@ using Transfer.Core.Remote;
 
 namespace RemoteFiles.Client;
 
-public sealed class ClientUpdateService
+public interface IClientUpdateService
 {
+    Version CurrentVersion { get; }
+    Task ApplyUpdateAsync(Window owner, RemoteFileClient endpoint, RemoteUpdateInfo info, CancellationToken ct = default);
+}
+
+public sealed class ClientUpdateService : IClientUpdateService
+{
+    public Version CurrentVersion => typeof(ClientUpdateService).Assembly.GetName().Version ?? new Version(1, 0);
     public static bool IsNewer(string latestText, Version current)
     {
         if (!Version.TryParse(latestText, out var latest)) return false;
@@ -17,8 +24,9 @@ public sealed class ClientUpdateService
             || latest.Major == current.Major && (latest.Minor > current.Minor
                 || latest.Minor == current.Minor && latestBuild > currentBuild);
     }
-    public async Task ApplyUpdateAsync(Window owner, RemoteFileClient endpoint, RemoteUpdateInfo info)
+    public async Task ApplyUpdateAsync(Window owner, RemoteFileClient endpoint, RemoteUpdateInfo info, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         string versionTag = string.Concat(info.Version.Select(c => char.IsLetterOrDigit(c) || c == '.' ? c : '_'));
         string tempRoot = CreateUpdateTempRoot(versionTag);
         var progressWindow = new UpdateProgressWindow { Owner = owner };
@@ -26,12 +34,17 @@ public sealed class ClientUpdateService
         try
         {
             string zip = Path.Combine(tempRoot, info.FileName);
-            var progress = new Progress<double>(value => progressWindow.Report($"正在下载 v{info.Version}… {value:F0}%", value));
-            await endpoint.DownloadUpdateAsync(info, zip, progress);
+            var progress = new Progress<double>(value =>
+            {
+                if (!ct.IsCancellationRequested) progressWindow.Report($"正在下载 v{info.Version}… {value:F0}%", value);
+            });
+            await endpoint.DownloadUpdateAsync(info, zip, progress, ct);
+            ct.ThrowIfCancellationRequested();
             progressWindow.Report("正在解压更新包…", 100);
             string staging = Path.Combine(tempRoot, "app");
             Directory.CreateDirectory(staging);
             ZipFile.ExtractToDirectory(zip, staging, true);
+            ct.ThrowIfCancellationRequested();
             string exeName = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName ?? "FileTransfer.Client.exe");
             if (!File.Exists(Path.Combine(staging, exeName)))
             {

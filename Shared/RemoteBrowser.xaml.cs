@@ -27,7 +27,8 @@ public partial class RemoteBrowser : UserControl
     private readonly DirectoryNavigationState navigation = new();
     private string directory => navigation.Path;
     private string? fullDirectoryPath;
-    private bool busy;
+    private readonly BrowserOperationState operations = new();
+    private bool busy => operations.IsBusy;
     private readonly ViewerCoordinator viewers = new();
     private BrowserAnnotationWorkflow? annotationWorkflow;
     private ImageViewer? annotationWindow => viewers.AnnotationWindow;
@@ -41,7 +42,6 @@ public partial class RemoteBrowser : UserControl
     private Task pageLoad => navigation.PageLoad;
     private readonly HashSet<TreeViewItem> loadingTreeNodes = [];
     private int navigationVersion => navigation.ListingVersion;
-    private CancellationTokenSource? operationCancel;
     private static readonly TimeSpan BusyIndicatorDelay = TimeSpan.FromMilliseconds(150);
     private const int LargeTextThreshold = 1024 * 1024;
     private readonly DispatcherTimer busyIndicatorTimer = new(DispatcherPriority.Normal) { Interval = BusyIndicatorDelay };
@@ -115,8 +115,9 @@ public partial class RemoteBrowser : UserControl
         Loaded += Browser_Loaded;
         Unloaded += Browser_Unloaded;
     }
-    public async Task ConnectAsync(RemoteFileClient endpoint)
+    public async Task ConnectAsync(RemoteFileClient endpoint, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (busy) throw new IOException("当前操作尚未结束，请稍后重新连接");
         int connection = ++connectionVersion;
         ngProgress.CancelReconcile();
@@ -130,18 +131,20 @@ public partial class RemoteBrowser : UserControl
         FileGrid.Columns[0].SortDirection = ListSortDirection.Ascending;
         try
         {
-            var hello = await endpoint.CallAsync(new("hello"));
+            var hello = await endpoint.CallAsync(new("hello"), ct);
             if (connection != connectionVersion) return;
             if (hello.Protocol > 0 && hello.Protocol != RemoteProtocol.Version)
                 ProtocolWarning = $"客户端协议 v{RemoteProtocol.Version}，服务端协议 v{hello.Protocol}，请更新两端";
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             if (connection != connectionVersion) return;
             ProtocolWarning = "服务端不支持版本握手，可能为旧版本，请更新服务端";
             Log.Warning(ex, "远程文件服务端版本握手失败");
         }
-        await NavigateAsync("", true);
+        ct.ThrowIfCancellationRequested();
+        await NavigateAsync("", true, ct);
     }
     public void Disconnect()
     {
@@ -150,7 +153,7 @@ public partial class RemoteBrowser : UserControl
         annotationWorkflow = null;
         dragArmed = false;
         dragSelection = null;
-        operationCancel?.Cancel();
+        operations.Cancel();
         client = null;
         ProtocolWarning = null;
         navigation.SetClient(null);
@@ -1443,18 +1446,17 @@ public partial class RemoteBrowser : UserControl
     private async Task ExecuteAsync(Func<CancellationToken, Task> action, bool cancellable = false)
     {
         if (IsBusy) return;
+        using var operation = operations.TryBegin();
+        if (operation is null) return;
         dragArmed = false;
         dragSelection = null;
-        busy = true;
         UpdateAnnotateButton();
         FileGrid.IsEnabled = false; FolderTree.IsEnabled = false; FilterHost.IsEnabled = false; FilterRightHost.IsEnabled = false; NavHost.IsEnabled = false;
         ShowBusy("正在处理…");
-        using var source = cancellable ? new CancellationTokenSource() : null;
-        operationCancel = source;
         CancelButton.Visibility = cancellable ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = true;
-        try { await action(source?.Token ?? CancellationToken.None); }
-        catch (OperationCanceledException) when (source?.IsCancellationRequested == true)
+        try { await action(operation.Token); }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
             Log.Information("用户取消远程浏览器操作；当前目录 {RemoteDirectory}", directory);
             SetStatus("已取消", "MutedBrush");
@@ -1467,18 +1469,17 @@ public partial class RemoteBrowser : UserControl
             HideProgress();
             HideBusy();
             CancelButton.Visibility = Visibility.Collapsed;
-            operationCancel = null;
-            busy = false;
+            operation.Dispose();
             FileGrid.IsEnabled = true; FolderTree.IsEnabled = true; FilterHost.IsEnabled = true; FilterRightHost.IsEnabled = true; NavHost.IsEnabled = true;
             UpdateAnnotateButton();
         }
     }
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
-        if (operationCancel is null) return;
+        if (!operations.IsBusy) return;
         CancelButton.IsEnabled = false;
         SetStatus("正在取消…", "WarningBrush");
-        operationCancel.Cancel();
+        operations.Cancel();
     }
     private void SetStatus(string text, string brushKey = "MutedBrush", Range? highlight = null)
     {

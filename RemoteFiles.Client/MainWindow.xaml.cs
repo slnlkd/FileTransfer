@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -14,13 +13,16 @@ using RemoteFiles.Desktop;
 namespace RemoteFiles.Client;
 public partial class MainWindow : Window
 {
-    private readonly EndpointSettingsService endpointSettings;
+    private readonly IEndpointSettingsService endpointSettings;
+    private readonly ClientSession session;
+    private readonly IDisposable? ownedServices;
+    private bool closed;
     private bool connecting;
     private CancellationTokenSource? updateCheck;
-    private string connectedHost = "";
-    private int connectedPort;
+    private int connectedPort => session.Client?.Port ?? 0;
     private string[] recentEndpoints = [];
-    private readonly ClientUpdateService updateService = new();
+    private readonly IClientUpdateService updateService;
+    private readonly Func<RemoteFileClient, AnnotationReportViewModel> createReport;
     private RemoteUpdateInfo? pendingUpdate;
     private LogViewer? logViewer;
     private AnnotationReportWindow? annotationReportWindow;
@@ -28,10 +30,20 @@ public partial class MainWindow : Window
     private static readonly TimeSpan UpdatePollInterval = TimeSpan.FromSeconds(10);
     private readonly DispatcherTimer updateTimer = new() { Interval = UpdatePollInterval };
     public MainWindow() : this(AppLogging.GetSettingsPath("remote-client.json")) { }
-    public MainWindow(string settingsPath)
+    public MainWindow(string settingsPath) : this(ClientServices.Create(settingsPath)) { }
+    private MainWindow(ClientServices services) : this(services.Endpoints, services.Updates, services.Session, services.ReportModels)
     {
-        endpointSettings = new(settingsPath); InitializeComponent();
-        var version = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0);
+        ownedServices = services;
+    }
+    public MainWindow(IEndpointSettingsService endpointSettings, IClientUpdateService updateService, ClientSession session,
+        Func<RemoteFileClient, AnnotationReportViewModel>? createReport = null)
+    {
+        this.endpointSettings = endpointSettings;
+        this.updateService = updateService;
+        this.session = session;
+        this.createReport = createReport ?? ClientServices.CreateReportModel;
+        InitializeComponent();
+        var version = updateService.CurrentVersion;
         Title = $"远程文件管理 · 客户端 v{version.ToString(3)}";
         ConfigureUpdatePublishing();
         UpdateThemeButton();
@@ -44,17 +56,24 @@ public partial class MainWindow : Window
         var (endpoint, recent) = endpointSettings.Load();
         recentEndpoints = recent;
         SetEndpointOptions(endpoint);
-        updateTimer.Tick += async (_, _) =>
-        {
-            if (connectedPort != 0 && pendingUpdate is null) await CheckForUpdatesAsync(true);
-        };
-        updateTimer.Start();
-        Closing += (_, _) =>
-        {
-            updateTimer.Stop();
-            updateCheck?.Cancel();
-            Log.Information("远程文件客户端窗口关闭");
-        };
+        updateTimer.Tick += UpdateTimer_Tick;
+        Loaded += (_, _) => { if (!closed) updateTimer.Start(); };
+        Closed += Window_Closed;
+    }
+    private async void UpdateTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!closed && connectedPort != 0 && pendingUpdate is null) await CheckForUpdatesAsync(true);
+    }
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        closed = true;
+        updateTimer.Stop();
+        updateTimer.Tick -= UpdateTimer_Tick;
+        updateCheck?.Cancel();
+        session.Dispose();
+        Browser.Disconnect();
+        ownedServices?.Dispose();
+        Log.Information("远程文件客户端窗口关闭，会话和更新轮询已释放");
     }
     private void SetEndpointOptions(string endpoint)
     {
@@ -69,6 +88,7 @@ public partial class MainWindow : Window
     }
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
+        if (closed) return;
         if (connecting || Browser.IsBusy)
         {
             SetStatus("当前操作进行中，请稍后再连接。", ThemeBrush("WarningBrush"));
@@ -91,14 +111,16 @@ public partial class MainWindow : Window
         bool connected = false;
         try
         {
-            await Browser.ConnectAsync(new RemoteFileClient(host, port));
-            connectedHost = host; connectedPort = port;
+            var client = session.BeginConnection(host, port);
+            await Browser.ConnectAsync(client, session.ConnectionToken);
+            if (closed || !ReferenceEquals(client, session.Client)) return;
             string endpoint = EndpointSettingsService.FormatEndpoint(host, port);
             recentEndpoints = recentEndpoints.Prepend(endpoint).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToArray();
             SetEndpointOptions(endpoint);
             bool settingsSaved = true;
             try { await endpointSettings.SaveAsync(host, port, recentEndpoints); }
             catch (Exception ex) { settingsSaved = false; Log.Warning(ex, "保存客户端配置失败；路径 {SettingsPath}", endpointSettings.Path); }
+            if (closed || !ReferenceEquals(client, session.Client)) return;
             ConnectButton.Content = "重新连接";
             SetConnectionState("已连接", ThemeBrush("SuccessBrush"));
             if (Browser.ProtocolWarning is { } protocolWarning)
@@ -111,28 +133,32 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (closed) return;
             Log.Error(ex, "远程文件客户端连接失败");
             Browser.Disconnect();
-            connectedHost = ""; connectedPort = 0;
+            session.Disconnect();
             ConnectButton.Content = "连接";
             SetConnectionState("未连接", ThemeBrush("MutedBrush"));
             SetStatus("连接失败：" + ex.Message, ThemeBrush("DangerBrush"));
         }
-        finally { connecting = false; ConnectButton.IsEnabled = true; EndpointBox.IsEnabled = true; Browser.IsEnabled = true; }
+        finally
+        {
+            connecting = false;
+            if (!closed) { ConnectButton.IsEnabled = true; EndpointBox.IsEnabled = true; Browser.IsEnabled = true; }
+        }
         // 连接状态复位后再静默检查，避免被 connecting 标记直接拦掉。
         if (connected) _ = CheckForUpdatesAsync(true);
     }
     private async void UpdateBadge_Click(object sender, RoutedEventArgs e)
     {
-        if (pendingUpdate is null || connectedPort == 0) return;
-        string host = connectedHost;
-        int port = connectedPort;
+        if (closed || pendingUpdate is null || session.Client is not { } client) return;
+        var token = session.ConnectionToken;
         // 点击时重新读一次服务端清单，确保下载的是当前最新版本（而不是上次检查时的旧版本）。
         try
         {
-            var latest = await new RemoteFileClient(host, port).CheckUpdateAsync();
-            if (connecting || host != connectedHost || port != connectedPort) return;
-            var current = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0);
+            var latest = await client.CheckUpdateAsync(token);
+            if (closed || token.IsCancellationRequested || connecting || !ReferenceEquals(client, session.Client)) return;
+            var current = updateService.CurrentVersion;
             if (!ClientUpdateService.IsNewer(latest.Version, current))
             {
                 pendingUpdate = null;
@@ -144,9 +170,10 @@ public partial class MainWindow : Window
             SetUpdateTooltip(latest);
             await PromptUpdateAsync(latest);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (connecting || host != connectedHost || port != connectedPort) return;
+            if (closed || token.IsCancellationRequested || connecting || !ReferenceEquals(client, session.Client)) return;
             Log.Warning(ex, "点击更新时检查最新版本失败");
             Dialog.Notify(this, "检查更新失败：" + ex.Message, "检查更新", DialogTone.Warning);
         }
@@ -163,14 +190,14 @@ public partial class MainWindow : Window
     }
     private async Task CheckForUpdatesAsync(bool silent)
     {
-        if (updateCheck is not null || connecting || connectedPort == 0) return;
-        using var check = new CancellationTokenSource();
+        if (closed || updateCheck is not null || connecting || session.Client is not { } client) return;
+        using var check = CancellationTokenSource.CreateLinkedTokenSource(session.ConnectionToken);
         updateCheck = check;
         try
         {
-            var info = await new RemoteFileClient(connectedHost, connectedPort).CheckUpdateAsync(check.Token);
-            if (check.IsCancellationRequested) return;
-            var current = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0);
+            var info = await client.CheckUpdateAsync(check.Token);
+            if (closed || check.IsCancellationRequested || !ReferenceEquals(client, session.Client)) return;
+            var current = updateService.CurrentVersion;
             if (!ClientUpdateService.IsNewer(info.Version, current))
             {
                 pendingUpdate = null; UpdateBadge.Visibility = Visibility.Collapsed;
@@ -186,6 +213,7 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) when (check.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            if (closed || check.IsCancellationRequested || !ReferenceEquals(client, session.Client)) return;
             if (silent) Log.Debug(ex, "自动检查更新失败");
             else
             {
@@ -218,24 +246,25 @@ public partial class MainWindow : Window
 
     private async Task PromptUpdateAsync(RemoteUpdateInfo info)
     {
-        var current = Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0);
-        string notes = string.IsNullOrWhiteSpace(info.Notes) ? "" : "\n\n更新说明：\n" + info.Notes;
-        if (!Dialog.Confirm(this,
-            $"发现新版本 v{info.Version}\n当前版本 v{current.ToString(3)}{notes}\n\n更新完成后客户端会自动重启。是否现在更新？",
-            "检查更新")) return;
+        if (closed || session.Client is not { } client) return;
+        var token = session.ConnectionToken;
+        var current = updateService.CurrentVersion;
+        if (new UpdateConfirmationWindow(this, info, current).ShowDialog() != true) return;
         try
         {
-            await updateService.ApplyUpdateAsync(this, new RemoteFileClient(connectedHost, connectedPort), info);
+            await updateService.ApplyUpdateAsync(this, client, info, token);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            if (closed || token.IsCancellationRequested) return;
             Log.Warning(ex, "客户端更新失败");
             Dialog.Notify(this, "更新失败：" + ex.Message, "检查更新", DialogTone.Warning);
         }
     }
     private void AnnotationReport_Click(object sender, RoutedEventArgs e)
     {
-        if (connecting || connectedPort == 0)
+        if (closed || connecting || session.Client is not { } client)
         {
             SetStatus("请先连接服务端。", ThemeBrush("WarningBrush"));
             return;
@@ -246,7 +275,7 @@ public partial class MainWindow : Window
             existing.Activate();
             return;
         }
-        var window = new AnnotationReportWindow(new(connectedHost, connectedPort)) { Owner = this, Icon = Icon };
+        var window = new AnnotationReportWindow(createReport(client)) { Owner = this, Icon = Icon };
         annotationReportWindow = window;
         window.Closed += (_, _) => annotationReportWindow = null;
         window.Show();

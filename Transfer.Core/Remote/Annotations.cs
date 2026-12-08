@@ -57,6 +57,18 @@ public interface IAnnotationStatisticsRepository
 /// </summary>
 public sealed class AnnotationStore(RemoteFileStore store, IAnnotationRepository repository)
 {
+    public Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime? startDate, DateTime? endDate, CancellationToken ct)
+    {
+        if (startDate is null || endDate is null || endDate.Value.Date < startDate.Value.Date
+            || (endDate.Value.Date - startDate.Value.Date).Days >= 31 || endDate.Value.Date == DateTime.MaxValue.Date)
+            throw new IOException("请选择有效的统计日期，范围最多 31 天。");
+        DateTime start = DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Unspecified);
+        DateTime endExclusive = DateTime.SpecifyKind(endDate.Value.Date.AddDays(1), DateTimeKind.Unspecified);
+        if (repository is IAnnotationStatisticsRangeRepository range) return range.ReadStatisticsAsync(start, endExclusive, ct);
+        if (repository is IAnnotationStatisticsRepository daily)
+            return AnnotationStatistics.ReadDaysAsync(start, endExclusive, daily.ReadStatisticsAsync, ct);
+        throw new IOException("当前服务端未配置 Oracle NG 统计。");
+    }
     public Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime? date, CancellationToken ct)
     {
         if (date is null || date.Value.Date == DateTime.MaxValue.Date)
@@ -178,7 +190,7 @@ public sealed class AnnotationStore(RemoteFileStore store, IAnnotationRepository
     }
 
     public IAsyncEnumerable<RemoteAnnotation> ReadReportAsync(DateTime? startDate, DateTime? endDate, string? equipment,
-        CancellationToken ct)
+        CancellationToken ct, RemoteAnnotationReportFilter? reportFilter = null)
     {
         if (startDate is null || endDate is null || endDate.Value.Date < startDate.Value.Date
             || (endDate.Value.Date - startDate.Value.Date).TotalDays >= 31 || endDate.Value.Date == DateTime.MaxValue.Date)
@@ -187,7 +199,17 @@ public sealed class AnnotationStore(RemoteFileStore store, IAnnotationRepository
         if (filter.Length > NameLimit) throw new IOException($"设备编号筛选不能超过 {NameLimit} 个字符。");
         var start = DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Unspecified);
         var endExclusive = DateTime.SpecifyKind(endDate.Value.Date.AddDays(1), DateTimeKind.Unspecified);
-        return repository.ReadReportAsync(start, endExclusive, filter, ct);
+        var criteria = (reportFilter ?? new()).Normalize();
+        if (repository is IFilteredAnnotationReportRepository filtered)
+            return FilterReportAsync(filtered.ReadReportAsync(start, endExclusive, filter, criteria, ct), criteria, ct);
+        return FilterReportAsync(repository.ReadReportAsync(start, endExclusive, filter, ct), criteria, ct);
+    }
+
+    private static async IAsyncEnumerable<RemoteAnnotation> FilterReportAsync(IAsyncEnumerable<RemoteAnnotation> rows,
+        RemoteAnnotationReportFilter filter, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var row in rows.WithCancellation(ct))
+            if (filter.Matches(row)) yield return row;
     }
 
     public async Task<RemoteAnnotation> SaveAsync(RemoteRequest request, CancellationToken ct = default)

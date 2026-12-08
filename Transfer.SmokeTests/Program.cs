@@ -35,6 +35,12 @@ async Task Verify(string path, SharedFile file)
 }
 try
 {
+    if (args.Contains("--performance-only"))
+    {
+        await RemotePerformanceChecks.RunAsync(root, Check);
+        Console.WriteLine($"I/O 性能专项通过，共 {passed} 项检查。");
+        return;
+    }
     await BatchIdentityChecks.RunAsync(root, Check);
     await AnnotationDatabaseChecks.RunAsync(root, Check);
     if (args.Contains("--batch-identity-only"))
@@ -42,6 +48,7 @@ try
         Console.WriteLine($"批次身份专项通过，共 {passed} 项检查。");
         return;
     }
+    await RemotePerformanceChecks.RunAsync(root, Check);
     Check(AppLogging.GetSettingsPath("ngfilter.json") == Path.Combine(AppContext.BaseDirectory, "ngfilter.json"),
         "NG 配置从部署根目录读取");
     string source = Path.Combine(root, "中文测试文件.bin");

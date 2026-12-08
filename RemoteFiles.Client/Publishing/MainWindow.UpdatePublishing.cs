@@ -15,8 +15,12 @@ public partial class MainWindow
     private void ConfigureUpdatePublishing()
     {
         string repository = LocalReleaseBuilder.FindLocalRepository();
-        if (repository.Length == 0) return;
-        string path = Path.Combine(repository, "RemoteFiles.Client", "publishing.json");
+        string path = Path.Combine(AppContext.BaseDirectory, "publishing.json");
+        if (!File.Exists(path))
+        {
+            if (repository.Length == 0) return;
+            path = Path.Combine(repository, "RemoteFiles.Client", "publishing.json");
+        }
         if (!File.Exists(path)) return;
         LocalPublishingSettings? settings;
         try { settings = JsonSerializer.Deserialize<LocalPublishingSettings>(File.ReadAllText(path), JsonSerializerOptions.Web); }
@@ -53,6 +57,7 @@ public partial class MainWindow
                 ?? throw new IOException("发布配置为空。");
             if (!settings.Enabled) return;
             settings.GetServers();
+            repository = settings.ResolveSourceDirectory(settingsPath, repository);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -62,7 +67,7 @@ public partial class MainWindow
         openingRelease = true;
         try
         {
-            string root = settings.SourceDirectory ?? repository;
+            string root = repository;
             string? artifact;
             try { artifact = await LocalReleaseSession.LoadAsync(root); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -77,7 +82,7 @@ public partial class MainWindow
                 artifact = preparation.PreparedArtifact;
             }
             if (artifact is null) return;
-            var window = new ReleaseServersWindow(settings.SourceDirectory ?? repository, settings.GetServers(), artifact)
+            var window = new ReleaseServersWindow(root, settings.GetServers(), artifact)
                 { Owner = this, Icon = Icon };
             window.ShowDialog();
         }

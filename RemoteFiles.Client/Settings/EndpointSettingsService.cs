@@ -7,7 +7,14 @@ using Serilog;
 
 namespace RemoteFiles.Client;
 
-public sealed class EndpointSettingsService(string settingsPath)
+public interface IEndpointSettingsService
+{
+    string Path { get; }
+    (string Endpoint, string[] Recent) Load();
+    Task SaveAsync(string host, int port, string[] recent);
+}
+
+public sealed class EndpointSettingsService(string settingsPath) : IEndpointSettingsService
 {
     public static readonly string[] PresetEndpoints = Enumerable.Range(181, 3).Select(address => $"10.100.40.{address}:9501").ToArray();
     public string Path => settingsPath;

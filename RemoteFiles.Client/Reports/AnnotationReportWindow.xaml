@@ -9,7 +9,7 @@
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="EditableToolbarComboBox.xaml"/>
+                <ResourceDictionary Source="../Controls/EditableToolbarComboBox.xaml"/>
             </ResourceDictionary.MergedDictionaries>
             <Style x:Key="FilterField" TargetType="StackPanel">
                 <Setter Property="Margin" Value="0,0,6,0"/>

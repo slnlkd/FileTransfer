@@ -49,7 +49,6 @@ public sealed class RemoteFileDataObject : IDataObject
         session = Path.Combine(SessionRoot, Guid.NewGuid().ToString("N"));
     }
 
-    public static int FormatId(string name) => Native.RegisterClipboardFormat(name);
     public static int DescriptorFormatId => DescriptorFormat;
     public static int ContentsFormatId => ContentsFormat;
 

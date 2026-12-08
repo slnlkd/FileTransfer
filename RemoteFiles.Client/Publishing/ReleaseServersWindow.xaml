@@ -33,8 +33,11 @@
  </Window.Resources>
  <StackPanel Margin="12">
   <DockPanel Margin="0,0,0,6">
-   <Button x:Name="NewVersionButton" DockPanel.Dock="Right" Content="创建新版本" Click="NewVersion_Click"
-           Style="{DynamicResource ToolbarButton}" HorizontalAlignment="Right"/>
+   <Button x:Name="NewVersionButton" DockPanel.Dock="Right" Click="NewVersion_Click"
+           Style="{DynamicResource RoundIconButton}" HorizontalAlignment="Right"
+           ToolTip="创建新版本" AutomationProperties.Name="创建新版本">
+    <Path Data="{StaticResource IconAddGeometry}" Style="{StaticResource SmallIconGlyph}"/>
+   </Button>
    <TextBlock x:Name="VersionText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
   </DockPanel>
   <TextBox x:Name="NotesText" IsReadOnly="True" MaxHeight="110" MinHeight="50" TextWrapping="Wrap" Padding="8,6"

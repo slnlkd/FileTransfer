@@ -11,6 +11,7 @@ public sealed class RemoteFileService : IAsyncDisposable
 {
     private readonly object lifecycle = new();
     private readonly ConcurrentDictionary<int, Task> connections = new();
+    private readonly SemaphoreSlim uploadSlots = new(3, 3);
     private CancellationTokenSource? cancellation;
     private TcpListener? listener;
     private Task? accept;
@@ -129,7 +130,7 @@ public sealed class RemoteFileService : IAsyncDisposable
                         Activity?.Invoke("update-download  " + download.File);
                         log.Information("更新包发送完成；版本 {Version}，文件 {UpdateFile}", download.Version, download.File);
                         return;
-                    case "list": response = await ListAsync(request); break;
+                    case "list": response = await ListAsync(request, ct); break;
                     case "text": response = await Store.ReadTextAsync(request.Path, ct); break;
                     case "file":
                         string filePath = Store.Resolve(request.Path);
@@ -163,6 +164,9 @@ public sealed class RemoteFileService : IAsyncDisposable
                     case "annotation-statistics":
                         response = new(true) { AnnotationStatistics = await Annotations.ReadStatisticsAsync(request.StartDate, ct) };
                         break;
+                    case "annotation-statistics-range":
+                        response = new(true) { AnnotationStatistics = await Annotations.ReadStatisticsAsync(request.StartDate, request.EndDate, ct) };
+                        break;
                     case "annotation-report":
                         if (await SendAnnotationReportAsync(stream, request, ct) is not { } report) return;
                         response = report;
@@ -193,6 +197,7 @@ public sealed class RemoteFileService : IAsyncDisposable
                         {
                             string archive = await RemoteArchives.CreateAsync(Store, request.Path,
                                 (stage, percent, done, total) => ReportAsync(stream, request, stage, percent, done, total, ct), ct);
+                            Store.InvalidateListings();
                             response = new(true, Stage: "完成", Percent: 100, ArchivePath: archive);
                         }
                         finally { Store.Mutation.Release(); }
@@ -237,8 +242,12 @@ public sealed class RemoteFileService : IAsyncDisposable
                             Activity?.Invoke("下载完成  " + request.Path);
                         }
                         return;
-                    case "save":
                     case "upload":
+                        await uploadSlots.WaitAsync(ct);
+                        try { response = await ReceiveUploadAsync(stream, request, ct); }
+                        finally { uploadSlots.Release(); }
+                        break;
+                    case "save":
                     case "mkdir":
                     case "delete":
                     case "start":
@@ -249,12 +258,12 @@ public sealed class RemoteFileService : IAsyncDisposable
                             response = request.Command switch
                             {
                                 "save" => await Store.SaveTextAsync(request, ct),
-                                "upload" => await ReceiveUploadAsync(stream, request, ct),
                                 "start" => new(true, Process: Store.StartProcess(request.Path)),
                                 "stop" => new(true, Process: await Store.StopProcessAsync(request.Path, ct)),
                                 "delete" => DeleteFile(request),
                                 _ => CreateFolder(request.Path)
                             };
+                            Store.InvalidateListings();
                         }
                         finally { Store.Mutation.Release(); }
                         break;
@@ -287,7 +296,7 @@ public sealed class RemoteFileService : IAsyncDisposable
         {
             var batch = new List<RemoteAnnotation>(batchSize);
             int total = 0;
-            await foreach (var row in Annotations.ReadReportAsync(request.StartDate, request.EndDate, request.Text, report.Token))
+            await foreach (var row in Annotations.ReadReportAsync(request.StartDate, request.EndDate, request.Text, report.Token, request.ReportFilter))
             {
                 batch.Add(row);
                 total++;
@@ -343,9 +352,9 @@ public sealed class RemoteFileService : IAsyncDisposable
             throw new IOException("更新清单中的文件名无效");
         return manifest;
     }
-    private async Task<RemoteResponse> ListAsync(RemoteRequest request)
+    private async Task<RemoteResponse> ListAsync(RemoteRequest request, CancellationToken ct)
     {
-        var entries = Store.List(request.Path);
+        var entries = Store.ListForRequest(request.Path, request.Skip, request.Take, ct);
         string rootName = Path.GetFileName(Store.Root);
         string? warning = null;
         if (request.Filter is not null && ListFilter is null)
@@ -397,9 +406,8 @@ public sealed class RemoteFileService : IAsyncDisposable
         Log.Information("服务端文件删除成功；路径 {RemotePath}", request.Path);
         return new(true);
     }
-    private async Task<RemoteResponse> ReceiveUploadAsync(Stream stream, RemoteRequest request, CancellationToken ct)
+    private string ValidateUploadTarget(RemoteRequest request)
     {
-        if (request.Length < 0 || request.Sha256 is not { Length: 64 }) throw new IOException("上传长度或 SHA-256 无效");
         string path = Store.Resolve(request.Path);
         if (!Directory.Exists(Path.GetDirectoryName(path))) throw new IOException("上传目标文件夹不存在");
         if (Directory.Exists(path)) throw new IOException("目标路径是文件夹");
@@ -409,6 +417,12 @@ public sealed class RemoteFileService : IAsyncDisposable
             var state = Store.Status(request.Path);
             if (state.ProcessIds.Length > 0 || state.Detail != null) throw new IOException("上传前请停止对应 EXE 并确认运行状态");
         }
+        return path;
+    }
+    private async Task<RemoteResponse> ReceiveUploadAsync(Stream stream, RemoteRequest request, CancellationToken ct)
+    {
+        if (request.Length < 0 || request.Sha256 is not { Length: 64 }) throw new IOException("上传长度或 SHA-256 无效");
+        string path = ValidateUploadTarget(request);
         string temp = Path.Combine(Path.GetDirectoryName(path)!, ".remote-upload-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -430,8 +444,15 @@ public sealed class RemoteFileService : IAsyncDisposable
             }
             if (!actual.Equals(request.Sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException("上传 SHA-256 不一致，未替换目标文件");
             ct.ThrowIfCancellationRequested();
-            Store.Resolve(request.Path);
-            File.Move(temp, path, request.Overwrite);
+            await Store.Mutation.WaitAsync(ct);
+            try
+            {
+                path = ValidateUploadTarget(request);
+                ct.ThrowIfCancellationRequested();
+                File.Move(temp, path, request.Overwrite);
+                Store.InvalidateListings();
+            }
+            finally { Store.Mutation.Release(); }
             Log.Information("上传提交成功；路径 {RemotePath}，长度 {Length}，校验值 {Sha256}", request.Path, request.Length, actual);
             return new(true, Version: actual);
         }
@@ -460,6 +481,7 @@ public sealed class RemoteFileService : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         lock (lifecycle) { if (disposed) return; disposed = true; }
-        try { await StopAsync(); } finally { Store.Mutation.Dispose(); }
+        try { await StopAsync(); }
+        finally { uploadSlots.Dispose(); Store.Mutation.Dispose(); }
     }
 }
