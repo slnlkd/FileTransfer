@@ -80,8 +80,8 @@ internal static partial class RemoteWindowChecks
         try
         {
             await browser.ConnectAsync(endpoint);
-            ((TextBox)NgPart(browser, "NgStartDate")).Text = "2026-11-19";
-            ((TextBox)NgPart(browser, "NgEndDate")).Text = "2026-11-20";
+            ((DatePicker)NgPart(browser, "NgStartDate")).SelectedDate = new(2026, 11, 19);
+            ((DatePicker)NgPart(browser, "NgEndDate")).SelectedDate = new(2026, 11, 20);
             typeof(ClientBrowser).GetMethod("SetLocalFilter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(browser, ["ng"]);
             await WaitAsync(() => !browser.IsBusy);
@@ -405,6 +405,14 @@ internal static partial class RemoteWindowChecks
             if (grid.SelectedItems.Count != 1 || !ReferenceEquals(grid.SelectedItem, entry) || !annotate.IsEnabled)
                 throw new Exception("关闭标注窗口后，应保留原批次为唯一选中项，且标注按钮可用");
             if ((await endpoint.GetAnnotationAsync(entry.Path))?.CategoryName != "测试归类") throw new Exception("列表更新前应已保存标注");
+            Click(browser, "AnnotateButton");
+            await WaitAsync(() => !browser.IsBusy && host.OwnedWindows.OfType<ImageViewer>().Any());
+            var reopened = host.OwnedWindows.OfType<ImageViewer>().Single();
+            await WaitAsync(() => FindImage(reopened)?.Source is not null);
+            if (reopened.CurrentPath != entry.Path + "/" + imageName || FindDescendant<CheckBox>(reopened)?.IsChecked != true)
+                throw new Exception("重开已标注批次应默认筛选并加载已标注图片");
+            reopened.Close();
+            await WaitAsync(() => annotate.IsEnabled);
             var nextEntry = grid.Items.Cast<RemoteEntry>().Single(item => item.Name == "1004");
             grid.ScrollIntoView(nextEntry);
             grid.UpdateLayout();
@@ -466,9 +474,7 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => FindImage(viewer)?.Source is not null);
             var allMarkedList = (ListBox)typeof(ImageViewer).GetField("annotationList", fieldFlags)!.GetValue(viewer)!;
             var filter = ((DockPanel)allMarkedList.Parent).Children.OfType<CheckBox>().Single();
-            filter.IsChecked = true;
-            filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-            if (allMarkedList.Items.Count != 2 || viewer.CurrentPath != unannotatedImage.Path)
+            if (filter.IsChecked != true || allMarkedList.Items.Count != 2 || viewer.CurrentPath != unannotatedImage.Path)
                 throw new Exception("仅看已标注应保留所有已标注图片和当前预览");
             var editPanel = FindDescendant<AnnotationPanel>(viewer)!;
             var noteEditor = (TextBox)AnnotationField(viewer, "noteBox");
@@ -535,8 +541,8 @@ internal static partial class RemoteWindowChecks
                 && item.Note == "手写内容；已通知设备；等待复核"))
                 throw new Exception("重新打开下拉框后应能选用并提交新字典项");
             var overview = (FrameworkElement)browser.FindName("NgOverviewPanel");
-            ((TextBox)NgPart(browser, "NgStartDate")).Text = "2026-11-20";
-            ((TextBox)NgPart(browser, "NgEndDate")).Text = "2026-11-20";
+            ((DatePicker)NgPart(browser, "NgStartDate")).SelectedDate = new(2026, 11, 20);
+            ((DatePicker)NgPart(browser, "NgEndDate")).SelectedDate = new(2026, 11, 20);
             var machine = (await endpoint.CallAsync(new("list"))).Entries!.Single(item => item.Name == "A601");
             await browser.OpenAsync(machine);
             var overviewDays = (ItemsControl)NgPart(browser, "NgOverviewDays");
@@ -651,10 +657,10 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("返回文件列表后，进度入口应和标注按钮同样显示图标与短名称");
             showProgress.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !browser.IsBusy && overview.IsVisible);
-            var startInput = (TextBox)NgPart(browser, "NgStartDate");
+            var startInput = (DatePicker)NgPart(browser, "NgStartDate");
             var overviewMessage = (TextBlock)NgPart(browser, "NgOverviewMessage");
-            startInput.Text = "2026-11-31";
-            var query = FindButtonByContent(overview, "查询") ?? throw new Exception("总览缺少查询入口");
+            startInput.SelectedDate = null;
+            var query = FindButton(overview, "查询") ?? throw new Exception("总览缺少查询入口");
             query.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             pendingFilter.IsChecked = true;
             if (overviewDays.Items.Count != 0 || !overviewMessage.Text.Contains("有效日期"))
@@ -672,13 +678,13 @@ internal static partial class RemoteWindowChecks
                     observed.TrySetResult((start, end));
                     return Task.FromResult(Array.Empty<RemoteBatchKey>());
                 };
-                var preset = FindButtonByContent(overview, label) ?? throw new Exception("总览缺少日期快捷筛选：" + label);
+                var preset = FindButton(overview, label) ?? throw new Exception("总览缺少日期快捷筛选：" + label);
                 preset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var range = await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await WaitAsync(() => !browser.IsBusy);
                 if (range.Start != expectedStart || range.End != expectedEnd.AddDays(1)
-                    || startInput.Text != expectedStart.ToString("yyyy-MM-dd")
-                    || ((TextBox)NgPart(browser, "NgEndDate")).Text != expectedEnd.ToString("yyyy-MM-dd")
+                    || startInput.SelectedDate != expectedStart
+                    || ((DatePicker)NgPart(browser, "NgEndDate")).SelectedDate != expectedEnd
                     || pendingFilter.IsChecked != true)
                     throw new Exception("日期快捷筛选应立即查询正确范围，并保留标注状态筛选：" + label);
                 if (!System.Windows.Controls.Primitives.Selector.GetIsSelected(preset)
@@ -688,7 +694,7 @@ internal static partial class RemoteWindowChecks
                 await FlushAsync(overview);
                 var queryControls = new Control[]
                 {
-                    startInput, (TextBox)NgPart(browser, "NgEndDate"), query, preset,
+                    startInput, (DatePicker)NgPart(browser, "NgEndDate"), query, preset,
                     (RadioButton)NgPart(browser, "NgAllFilter"), pendingFilter,
                     (RadioButton)NgPart(browser, "NgDoneFilter")
                 };
@@ -698,7 +704,7 @@ internal static partial class RemoteWindowChecks
             await CheckDatePreset("今天", today, today);
             await CheckDatePreset("近 7 天", yesterday.AddDays(-6), yesterday);
             // 用相对日期，避免写死某天时正好落在「近 7 天」的起始日上（原写法在 2026-11-25 会误判）。
-            startInput.Text = today.AddDays(-3).ToString("yyyy-MM-dd");
+            startInput.SelectedDate = today.AddDays(-3);
             if (System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgTodayButton"))
                 || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgLastWeekButton")))
                 throw new Exception("手动编辑为自定义日期范围后应取消快捷范围高亮");

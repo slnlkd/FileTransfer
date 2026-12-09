@@ -12,8 +12,8 @@ namespace RemoteFiles.Desktop;
 public partial class NgOverviewView : UserControl
 {
     public NgProgressViewModel Model { get; } = new();
-    public string StartText => NgStartDate.Text;
-    public string EndText => NgEndDate.Text;
+    public string StartText => NgStartDate.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+    public string EndText => NgEndDate.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
     public bool ShowsAnnotatedOnly => NgDoneFilter.IsChecked == true;
     public int SessionVersion { get; set; }
     public bool CanCopyBatch { get; set; }
@@ -23,6 +23,7 @@ public partial class NgOverviewView : UserControl
     public event EventHandler<NgBatchRequestEventArgs>? BatchOpenRequested;
     public event EventHandler<NgBatchRequestEventArgs>? BatchCopyRequested;
     public event EventHandler<NgDayRequestEventArgs>? DayAnnotationRequested;
+    public event EventHandler<NgPageAnnotationRequestEventArgs>? PageAnnotationRequested;
 
     public NgOverviewView()
     {
@@ -36,8 +37,8 @@ public partial class NgOverviewView : UserControl
     public void EnsureDefaultDates(DateTime today)
     {
         var range = NgProgressViewModel.GetDatePreset(6, today);
-        if (EndText.Length == 0) NgEndDate.Text = range.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        if (StartText.Length == 0) NgStartDate.Text = range.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        NgEndDate.SelectedDate ??= range.End;
+        NgStartDate.SelectedDate ??= range.Start;
     }
 
     public void ResetResult(string message)
@@ -55,8 +56,13 @@ public partial class NgOverviewView : UserControl
         NgAllCount.Text = Model.HasResult ? $" {Model.Total}" : "";
         NgPendingCount.Text = Model.HasResult ? $" {Model.Pending}" : "";
         NgDoneCount.Text = Model.HasResult ? $" {Model.Annotated}" : "";
+        int pending = Model.HasResult && !ShowsAnnotatedOnly ? Model.Pending : 0;
+        NgPageAnnotationButton.IsEnabled = pending > 0;
+        NgPageAnnotationButton.ToolTip = pending > 0
+            ? $"连续标注当前页面 · {pending} 批未标注"
+            : "当前页面没有可连续标注的批次";
         NgStatisticsPanel.Visibility = Model.HasResult ? Visibility.Visible : Visibility.Collapsed;
-        NgStatisticsPanel.ToolTip = $"{Model.StatisticsLabel}，全机台统计：绿色为已标注，琥珀色为未标注。工具栏及下方批次列表为当前机台。";
+        NgStatisticsPanel.ToolTip = $"{Model.StatisticsLabel}，按全机台对线记录统计，包含没有截图文件夹的批次。下方仅列出当前机台能匹配到截图文件夹的批次。";
         NgEquipmentStatistics.ItemsSource = Model.Statistics;
         NgStatisticsStatus.Text = Model.StatisticsStatus;
         NgOverviewMessage.Text = Model.Message;
@@ -114,16 +120,19 @@ public partial class NgOverviewView : UserControl
     private void QueryRange(DateTime start, DateTime end)
     {
         if (!IsEnabled) return;
-        NgStartDate.Text = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        NgEndDate.Text = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        NgStartDate.SelectedDate = start;
+        NgEndDate.SelectedDate = end;
         QueryRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void NgOverviewDate_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter) return;
+        if (e.Key != Key.Enter || sender is not DatePicker datePicker
+            || e.OriginalSource is not System.Windows.Controls.Primitives.DatePickerTextBox editor) return;
         e.Handled = true;
-        if (IsEnabled) QueryRequested?.Invoke(this, EventArgs.Empty);
+        if (!IsEnabled) return;
+        datePicker.SelectedDate = NgProgressViewModel.TryDate(editor.Text, out var date) ? date : null;
+        QueryRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void NgOverviewFilter_Changed(object sender, RoutedEventArgs e)
@@ -131,15 +140,15 @@ public partial class NgOverviewView : UserControl
         if (NgOverviewDays is not null && Model.HasResult && Visibility == Visibility.Visible) Render(keepScroll: false);
     }
 
-    private void NgOverviewDate_TextChanged(object sender, TextChangedEventArgs e)
+    private void NgOverviewDate_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (NgTodayButton is null || NgLastWeekButton is null) return;
-        bool validStart = NgProgressViewModel.TryDate(StartText, out var start);
-        bool validEnd = NgProgressViewModel.TryDate(EndText, out var end);
+        var start = NgStartDate.SelectedDate;
+        var end = NgEndDate.SelectedDate;
         var today = DateTime.Today;
         var range = NgProgressViewModel.GetDatePreset(6, today);
-        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgTodayButton, validStart && validEnd && start == today && end == today);
-        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgLastWeekButton, validStart && validEnd && start == range.Start && end == range.End);
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgTodayButton, start == today && end == today);
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgLastWeekButton, start == range.Start && end == range.End);
         if (NgOverviewDays is not null && Visibility == Visibility.Visible) ResetResult("日期已更改，请点击查询");
     }
 
@@ -154,6 +163,14 @@ public partial class NgOverviewView : UserControl
         e.Handled = true;
         if (IsEnabled && sender is FrameworkElement { DataContext: NgDayRow { CanStartContinuous: true } day })
             DayAnnotationRequested?.Invoke(this, new(day.Date, SessionVersion));
+    }
+
+    private void ContinuousPage_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (!NgPageAnnotationButton.IsEnabled || !IsVisible) return;
+        var batches = Model.Rows.SelectMany(day => day.VisibleBatches).Where(batch => !batch.Annotated).ToArray();
+        if (batches.Length > 0) PageAnnotationRequested?.Invoke(this, new(batches, SessionVersion));
     }
 
     private void NgBatch_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -194,5 +211,11 @@ public sealed class NgBatchRequestEventArgs(RemoteNgBatch batch, int sessionVers
 public sealed class NgDayRequestEventArgs(DateTime date, int sessionVersion) : EventArgs
 {
     public DateTime Date { get; } = date.Date;
+    public int SessionVersion { get; } = sessionVersion;
+}
+
+public sealed class NgPageAnnotationRequestEventArgs(IReadOnlyList<RemoteNgBatch> batches, int sessionVersion) : EventArgs
+{
+    public IReadOnlyList<RemoteNgBatch> Batches { get; } = batches;
     public int SessionVersion { get; } = sessionVersion;
 }

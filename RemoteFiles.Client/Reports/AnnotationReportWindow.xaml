@@ -10,6 +10,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="../Controls/EditableToolbarComboBox.xaml"/>
+                <ResourceDictionary Source="../Theme/ToolbarDatePicker.xaml"/>
             </ResourceDictionary.MergedDictionaries>
             <Style x:Key="FilterField" TargetType="StackPanel">
                 <Setter Property="Margin" Value="0,0,6,0"/>
@@ -21,43 +22,6 @@
             <Style x:Key="ReportFilter" TargetType="ComboBox" BasedOn="{StaticResource EditableToolbarComboBox}">
                 <Setter Property="Height" Value="{DynamicResource ToolbarControlHeight}"/>
                 <Setter Property="MaxDropDownHeight" Value="240"/>
-            </Style>
-            <Style x:Key="ReportDatePicker" TargetType="DatePicker">
-                <Setter Property="Height" Value="{DynamicResource ToolbarControlHeight}"/>
-                <Setter Property="SelectedDateFormat" Value="Short"/>
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="DatePicker">
-                            <Grid x:Name="PART_Root">
-                                <Border x:Name="DateChrome" Background="{DynamicResource SurfaceBrush}"
-                                        BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}">
-                                    <Grid>
-                                        <DatePickerTextBox x:Name="PART_TextBox" Visibility="Collapsed"/>
-                                        <Button x:Name="PART_Button" MinWidth="0" Padding="0,0,4,0" BorderThickness="0"
-                                                Style="{DynamicResource ToolbarButton}" Height="Auto" HorizontalContentAlignment="Right"
-                                                AutomationProperties.Name="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}">
-                                            <Path Data="M3,4 H13 V13 H3 Z M3,7 H13 M6,3 V5 M10,3 V5"
-                                                  Style="{DynamicResource SmallIconGlyph}"/>
-                                        </Button>
-                                        <TextBlock Text="{Binding SelectedDate, RelativeSource={RelativeSource TemplatedParent}, StringFormat=yyyy-MM-dd}"
-                                                   VerticalAlignment="Center" Margin="6,0,21,0" IsHitTestVisible="False"/>
-                                    </Grid>
-                                </Border>
-                                <Popup x:Name="PART_Popup" Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
-                                       PlacementTarget="{Binding ElementName=PART_Root}"/>
-                            </Grid>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                    <Setter TargetName="DateChrome" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-                                </Trigger>
-                                <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="DateChrome" Property="Opacity" Value="0.55"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
             </Style>
             <Style x:Key="ReportColumnText" TargetType="TextBox">
                 <Setter Property="Background" Value="Transparent"/>
@@ -122,11 +86,11 @@
             </Grid.ColumnDefinitions>
             <StackPanel Style="{StaticResource FilterField}">
                 <Label Content="对线开始日期" Target="{Binding ElementName=StartDate}" Style="{StaticResource FilterLabel}"/>
-                <DatePicker x:Name="StartDate" Style="{StaticResource ReportDatePicker}" AutomationProperties.Name="对线开始日期"/>
+                <DatePicker x:Name="StartDate" Style="{StaticResource ToolbarDatePicker}" AutomationProperties.Name="对线开始日期"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Style="{StaticResource FilterField}">
                 <Label Content="对线结束日期" Target="{Binding ElementName=EndDate}" Style="{StaticResource FilterLabel}"/>
-                <DatePicker x:Name="EndDate" Style="{StaticResource ReportDatePicker}" AutomationProperties.Name="对线结束日期"/>
+                <DatePicker x:Name="EndDate" Style="{StaticResource ToolbarDatePicker}" AutomationProperties.Name="对线结束日期"/>
             </StackPanel>
             <StackPanel Grid.Column="2" Style="{StaticResource FilterField}">
                 <Label Content="设备类型" Target="{Binding ElementName=TypeFilter}" Style="{StaticResource FilterLabel}"/>

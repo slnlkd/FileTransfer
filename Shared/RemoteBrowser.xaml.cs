@@ -106,8 +106,14 @@ public partial class RemoteBrowser : UserControl
         };
         NgOverviewPanel.DayAnnotationRequested += async (_, request) =>
         {
+            if (request.SessionVersion == connectionVersion && CanOpenAnnotation
+                && ngProgress.Days.FirstOrDefault(day => day.Date.Date == request.Date) is { } day)
+                await ExecuteAsync(ct => StartContinuousAnnotationAsync(request.Date, day.Batches, ct), cancellable: true);
+        };
+        NgOverviewPanel.PageAnnotationRequested += async (_, request) =>
+        {
             if (request.SessionVersion == connectionVersion && CanOpenAnnotation)
-                await ExecuteAsync(ct => StartDayAnnotationAsync(request.Date, ct), cancellable: true);
+                await ExecuteAsync(ct => StartContinuousAnnotationAsync(null, request.Batches, ct), cancellable: true);
         };
         viewers.AnnotationWindowChanged += UpdateAnnotateButton;
         navigation.PageReceived += page => annotationWorkflow?.ApplyListingRows(page);
@@ -870,7 +876,7 @@ public partial class RemoteBrowser : UserControl
         if (AnnotateButton.IsEnabled && FileGrid.SelectedItem is RemoteEntry entry)
             await OpenAnnotationAsync(entry);
     }
-    // 标注窗口：左栏列出该对线文件夹下的全部图片，右栏是失败原因分析表单。
+    // 标注窗口：左栏按当前筛选列出批次图片，右栏是失败原因分析表单。
     public Task OpenAnnotationAsync(RemoteEntry entry) => CanOpenAnnotation
         ? ExecuteAsync(() => ShowAnnotationWindowAsync(entry, NgFilterEnabled))
         : Task.CompletedTask;
@@ -886,6 +892,11 @@ public partial class RemoteBrowser : UserControl
         if (!Current()) return;
         if (data.Images.Length == 0) { SetStatus("该对线文件夹下没有图片", "WarningBrush"); return; }
         string selected = entry.IsDirectory ? data.Images[0].Path : entry.Path;
+        if (entry.IsDirectory && data.Context is { HasAnnotations: true, HistoryReadError: null } context)
+        {
+            var annotated = data.Images.FirstOrDefault(image => context.GetImageHistory(image.Name).Count > 0);
+            if (annotated is not null) selected = annotated.Path;
+        }
         if (!data.Images.Any(image => image.Path == selected)) { SetStatus("图片已从目录移除，请刷新后重试", "WarningBrush"); return; }
 
         var window = new ImageViewer(endpoint, data.Images, selected, data.Context);
@@ -900,10 +911,10 @@ public partial class RemoteBrowser : UserControl
         SetStatus("标注：" + Path.GetFileName(folder), "MutedBrush");
     }
 
-    private async Task StartDayAnnotationAsync(DateTime date, CancellationToken ct)
+    private async Task StartContinuousAnnotationAsync(DateTime? date, IReadOnlyList<RemoteNgBatch> batches, CancellationToken ct)
     {
         var workflow = annotationWorkflow;
-        if (workflow is null || ngProgress.Days.FirstOrDefault(day => day.Date.Date == date.Date) is not { } day) return;
+        if (workflow is null) return;
         var endpoint = Endpoint;
         int connection = connectionVersion;
         string? overview = ngOverviewPath;
@@ -912,7 +923,7 @@ public partial class RemoteBrowser : UserControl
             && ReferenceEquals(annotationWorkflow, workflow);
         bool CurrentOverview() => Current() && overview == ngOverviewPath && ngOverviewHasResult
             && from == NgOverviewPanel.StartText && to == NgOverviewPanel.EndText;
-        var session = new DayAnnotationSession(date, day.Batches, async (batch, token) =>
+        var session = new DayAnnotationSession(date, batches, async (batch, token) =>
         {
             if (!Current()) throw new OperationCanceledException("连接已切换");
             var loaded = await workflow.LoadAsync(navigation, batch.Path, fromNg: true, token, fresh: true);
@@ -940,7 +951,8 @@ public partial class RemoteBrowser : UserControl
                     await window.SwitchAnnotationBatchAsync(next);
                 else if (Current() && session.IsFinished && !session.IsStopped && window.IsVisible)
                 {
-                    string summary = $"{session.Equipment} · {session.Date:yyyy.MM.dd}：{session.Message}";
+                    string scope = date is { } day ? $"{session.Equipment} · {day:yyyy.MM.dd}" : session.Equipment;
+                    string summary = $"{scope}：{session.Message}";
                     bool complete = session.Remaining == 0;
                     var owner = window.Owner;
                     window.Close();

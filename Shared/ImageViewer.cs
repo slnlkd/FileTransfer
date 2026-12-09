@@ -156,6 +156,7 @@ public sealed class ImageViewer : Window
             if (annotation is not null) thumb.Annotated = annotation.GetImageHistory(this.images[i].Name).Count > 0;
             thumbs.Add(thumb);
         }
+        onlyAnnotated = annotation is { HistoryReadError: null } && thumbs[initialIndex].Annotated;
 
         Width = 1180; Height = 820; MinWidth = 720; MinHeight = 480;
         Title = annotation is null ? "图片查看" : annotation.DisplayPath;
@@ -665,6 +666,7 @@ public sealed class ImageViewer : Window
     {
         var context = annotation ?? throw new InvalidOperationException("需要标注上下文");
         var sidebar = new ImageAnnotationSidebar(this, thumbs, ThemeBrush("SurfaceBrush", Color.FromRgb(0x24, 0x28, 0x2D)), ThemeBrush("HairlineBrush", Color.FromRgb(0x2C, 0x31, 0x37)), ThemeBrush("MutedBrush", Color.FromRgb(0x9B, 0xA1, 0xA6)), columns.ColumnDefinitions[0]);
+        if (onlyAnnotated) sidebar.ApplyFilter(true);
         var list = annotationList = sidebar.List;
         list.SelectionChanged += async (_, _) =>
         {
@@ -677,11 +679,12 @@ public sealed class ImageViewer : Window
             if (ReferenceEquals(annotationList, list) && list.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated) LoadAnnotationThumbs();
         };
         list.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => { if (ReferenceEquals(annotationList, list)) LoadAnnotationThumbs(); }));
-        sidebar.OnlyAnnotatedChanged += async (_, _) => await ApplyAnnotationFilterAsync(sidebar);
+        sidebar.OnlyAnnotatedChanged += async (_, _) => await ApplyAnnotationFilterAsync(sidebar, sidebar.OnlyAnnotated);
         columns.Children.Add(sidebar.View);
         annotationPanel = new AnnotationPanel(new AnnotationViewModel(new RemoteAnnotationClient(client, context.Target?.ResultId,
             context.DictionaryCache), context,
-            continuousOperator ?? AnnotationOperatorSettings.Load(), AnnotationOperatorSettings.Save), Resources);
+            continuousOperator ?? AnnotationOperatorSettings.Load(), AnnotationOperatorSettings.Save), Resources,
+            () => ApplyAnnotationFilterAsync(sidebar, enabled: true));
         annotationPanel.WriteSucceeded += AnnotationWritten;
         annotationPanel.Model.PropertyChanged += (_, _) => RefreshContinuousChrome();
         var annotationSide = annotationPanel;
@@ -710,12 +713,21 @@ public sealed class ImageViewer : Window
 
     // ---------------- 标注模式：左栏图片列表 + 右栏标注面板 ----------------
 
-    private async Task ApplyAnnotationFilterAsync(ImageAnnotationSidebar sidebar)
+    private async Task<bool> ApplyAnnotationFilterAsync(ImageAnnotationSidebar sidebar, bool enabled)
     {
-        if (annotationWriting || ContinuousBlocked) { sidebar.RestoreFilter(onlyAnnotated); return; }
-        bool enabled = sidebar.OnlyAnnotated;
+        if (annotationWriting || ContinuousBlocked || lifetime.IsCancellationRequested)
+        {
+            sidebar.RestoreFilter(onlyAnnotated);
+            return false;
+        }
+        if (enabled == onlyAnnotated) return true;
         var first = enabled && !thumbs[index].Annotated ? thumbs.FirstOrDefault(item => item.Annotated) : null;
-        if (first is not null && !ConfirmDiscard("切图")) { sidebar.RestoreFilter(onlyAnnotated); return; }
+        if (first is not null && !ConfirmDiscard("切图"))
+        {
+            sidebar.RestoreFilter(onlyAnnotated);
+            return false;
+        }
+        if (lifetime.IsCancellationRequested || ContinuousBlocked || !ReferenceEquals(annotationList, sidebar.List)) return false;
         onlyAnnotated = enabled;
         syncingAnnotation = true;
         try { sidebar.ApplyFilter(enabled); }
@@ -724,8 +736,12 @@ public sealed class ImageViewer : Window
         {
             navigation.TrySetIndex(first.Index);
             await ShowCurrentAsync();
+            return !lifetime.IsCancellationRequested && !ContinuousBlocked && onlyAnnotated && ReferenceEquals(annotationList, sidebar.List)
+                && index == first.Index;
         }
-        else { SyncAnnotationSelection(); UpdateNavigationArrows(); }
+        SyncAnnotationSelection();
+        UpdateNavigationArrows();
+        return true;
     }
 
     private Task LoadAnnotationDictionaryAsync() => annotationPanel?.LoadAsync() ?? Task.CompletedTask;

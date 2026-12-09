@@ -40,6 +40,7 @@
     <Page Include="../Shared/Theme/Tokens.xaml" Link="Theme/Tokens.xaml" />
     <Page Include="../Shared/Theme/TokensDark.xaml" Link="Theme/TokensDark.xaml" />
     <Page Include="../Shared/Theme/Controls.xaml" Link="Theme/Controls.xaml" />
+    <Page Include="../Shared/Theme/ToolbarDatePicker.xaml" Link="Theme/ToolbarDatePicker.xaml" />
     <Compile Include="../Shared/Theme/ThemeLoader.cs" Link="Theme/ThemeLoader.cs" />
     <Compile Include="../Shared/Theme/ThemeManager.cs" Link="Theme/ThemeManager.cs" />
   </ItemGroup>

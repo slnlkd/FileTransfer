@@ -14,6 +14,7 @@ namespace RemoteFiles.Desktop;
 public sealed class AnnotationPanel : UserControl, IDisposable
 {
     private readonly AnnotationViewModel model;
+    private readonly Func<Task<bool>>? showAnnotatedImages;
     private bool disposed, loadingDictionary;
     private readonly List<Button> dictionaryEditors = [];
     private WrapPanel? remarkTags;
@@ -36,9 +37,10 @@ public sealed class AnnotationPanel : UserControl, IDisposable
     public AnnotationViewModel Model => model;
     public event Action<AnnotationWriteKind>? WriteSucceeded;
 
-    public AnnotationPanel(AnnotationViewModel model, ResourceDictionary resources)
+    public AnnotationPanel(AnnotationViewModel model, ResourceDictionary resources, Func<Task<bool>>? showAnnotatedImages = null)
     {
         this.model = model;
+        this.showAnnotatedImages = showAnnotatedImages;
         Resources = resources;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
@@ -399,7 +401,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             Converter = new BooleanToVisibilityConverter()
         });
         annotationHistoryButton.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { annotationStatus, chevron } };
-        annotationHistoryButton.Click += (_, _) => ToggleAnnotationHistory();
+        annotationHistoryButton.Click += async (_, _) => await ToggleAnnotationHistoryAsync();
         var contextRow = new Grid();
         contextRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         contextRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -443,7 +445,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         return card;
     }
 
-    private void ToggleAnnotationHistory()
+    private async Task ToggleAnnotationHistoryAsync()
     {
         if (annotationHistory is null) return;
         if (annotationHistory.Visibility == Visibility.Visible)
@@ -452,6 +454,8 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             annotationHistoryChevron!.Angle = 0;
             return;
         }
+        if (showAnnotatedImages is not null && !await showAnnotatedImages()) return;
+        if (disposed) return;
         var history = model.History;
         if (history.Count == 0) return;
         annotationHistory.Children.Clear();
@@ -854,12 +858,14 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             : batchAnnotated ? "IconAnnotationDoneGeometry" : "IconAnnotationPendingGeometry");
         annotationStatus.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,
             model.IsWriting ? "AccentBrush" : historyError is not null ? "DangerBrush" : batchAnnotated ? "SuccessBrush" : "WarningBrush");
-        annotationHistoryButton!.IsEnabled = annotated;
+        bool canBrowse = batchAnnotated && showAnnotatedImages is not null && historyError is null;
+        annotationHistoryButton!.IsEnabled = !model.IsWriting && (annotated || canBrowse);
         annotationHistoryButton.ToolTip = historyError is not null ? statusText + "\n" + historyError
-            : latest is null ? statusText : $"{statusText}\n最近一次 · {latest.CategoryName} / {latest.PlanName}\n点击查看标注历史";
+            : latest is not null ? $"{statusText}\n最近一次 · {latest.CategoryName} / {latest.PlanName}\n点击查看标注历史"
+            : canBrowse ? statusText + "\n点击查看本批已标注图片" : statusText;
         ToolTipService.SetShowOnDisabled(annotationHistoryButton, true);
         System.Windows.Automation.AutomationProperties.SetName(annotationHistoryButton,
-            annotated ? $"{statusText}，查看标注历史" : statusText);
+            annotated ? $"{statusText}，查看标注历史" : canBrowse ? $"{statusText}，查看已标注图片" : statusText);
         annotationHistory!.Visibility = Visibility.Collapsed;
         annotationHistory.Children.Clear();
         annotationHistoryChevron!.Angle = 0;

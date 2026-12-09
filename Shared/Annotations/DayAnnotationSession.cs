@@ -7,7 +7,7 @@ namespace RemoteFiles.Desktop;
 public sealed record AnnotationBatchData(RemoteEntry[] Images, AnnotationContext Context, int HistoryCount);
 public sealed record AnnotationBatchWrite(string Folder, string ImageName, AnnotationWriteKind Kind, RemoteAnnotation? Saved);
 
-/// <summary>UI 上下文串行调用的单日连续标注队列；不持有窗口或控件。</summary>
+/// <summary>UI 上下文串行调用的连续标注队列；日期参数可将队列限制为单日。</summary>
 public sealed class DayAnnotationSession : INotifyPropertyChanged, IDisposable
 {
     private readonly RemoteNgBatch[] batches;
@@ -17,7 +17,7 @@ public sealed class DayAnnotationSession : INotifyPropertyChanged, IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private int cursor = -1;
     private bool disposed;
-    public DateTime Date { get; }
+    public DateTime? Date { get; }
     public int Total => batches.Length;
     public int Completed => completed.Count;
     public int Remaining => Total - Completed;
@@ -35,18 +35,19 @@ public sealed class DayAnnotationSession : INotifyPropertyChanged, IDisposable
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action<RemoteNgBatch>? BatchCompleted;
 
-    public DayAnnotationSession(DateTime date, IEnumerable<RemoteNgBatch> batches,
+    public DayAnnotationSession(DateTime? date, IEnumerable<RemoteNgBatch> batches,
         Func<RemoteNgBatch, CancellationToken, Task<AnnotationBatchData>> load)
     {
-        Date = date.Date;
+        Date = date?.Date;
         this.batches = batches.GroupBy(batch => batch.Path, StringComparer.Ordinal).Select(group => group.First()).ToArray();
         Equipment = this.batches.Length == 0 ? "" : new AnnotationContext(this.batches[0].Path, this.batches[0].Path, []).EquipmentNo;
         this.load = load;
         foreach (var batch in this.batches)
         {
             var context = new AnnotationContext(batch.Path, batch.Path, []);
-            if (context.BatchDate?.Date != Date || context.EquipmentNo != Equipment)
-                throw new ArgumentException("连续标注只能包含同一机台同一天的批次", nameof(batches));
+            if (context.BatchDate is not { } batchDate || (Date is { } day && batchDate.Date != day)
+                || context.EquipmentNo != Equipment)
+                throw new ArgumentException("连续标注批次必须属于同一机台和选定日期范围", nameof(batches));
             if (batch.Annotated) completed.Add(batch.Path);
         }
     }
@@ -83,7 +84,8 @@ public sealed class DayAnnotationSession : INotifyPropertyChanged, IDisposable
                 return true;
             }
             IsFinished = true;
-            Message = Remaining == 0 ? "当日 NG 批次已全部标注完成" : $"本轮已结束，跳过 {Skipped} 批，仍有 {Remaining} 批未标注";
+            string scope = Date.HasValue ? "当日" : "当前页面";
+            Message = Remaining == 0 ? $"{scope} NG 批次已全部标注完成" : $"本轮已结束，跳过 {Skipped} 批，仍有 {Remaining} 批未标注";
             return false;
         }
         catch (Exception) when (token.IsCancellationRequested || IsStopped || disposed) { return false; }

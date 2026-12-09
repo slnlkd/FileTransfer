@@ -1,0 +1,49 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:RemoteFiles.Desktop">
+    <Style x:Key="ToolbarDatePicker" TargetType="DatePicker">
+        <Setter Property="Height" Value="{DynamicResource ToolbarControlHeight}" />
+        <Setter Property="SelectedDateFormat" Value="Short" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DatePicker">
+                    <Grid x:Name="PART_Root">
+                        <Border x:Name="DateChrome" Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1"
+                                CornerRadius="{DynamicResource ControlCornerRadius}">
+                            <Grid>
+                                <Button x:Name="PART_Button" MinWidth="0" Padding="0,0,4,0" BorderThickness="0"
+                                        Style="{DynamicResource ToolbarButton}" Height="Auto" HorizontalContentAlignment="Right"
+                                        AutomationProperties.Name="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}">
+                                    <Path Data="M3,4 H13 V13 H3 Z M3,7 H13 M6,3 V5 M10,3 V5"
+                                          Style="{DynamicResource SmallIconGlyph}" />
+                                </Button>
+                                <TextBlock x:Name="DateDisplay"
+                                           Text="{Binding SelectedDate, RelativeSource={RelativeSource TemplatedParent}, StringFormat=yyyy-MM-dd}"
+                                           VerticalAlignment="Center" Margin="6,0,21,0" IsHitTestVisible="False" />
+                                <DatePickerTextBox x:Name="PART_TextBox" Visibility="Collapsed" Margin="5,0,23,0"
+                                                   Background="Transparent" BorderThickness="0"
+                                                   Foreground="{DynamicResource InkBrush}" VerticalContentAlignment="Center"
+                                                   AutomationProperties.Name="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}" />
+                            </Grid>
+                        </Border>
+                        <Popup x:Name="PART_Popup" Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
+                               PlacementTarget="{Binding ElementName=PART_Root}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="local:ToolbarDatePicker.IsTextEditable" Value="True">
+                            <Setter TargetName="DateDisplay" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="PART_TextBox" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="DateChrome" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="DateChrome" Property="Opacity" Value="0.55" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

@@ -160,25 +160,28 @@ internal static partial class RemoteWindowChecks
         await CheckImageContextMenuAsync(annotationWindow, Path.Combine(root, annotationEntries[0].Name));
         var listField = typeof(ImageViewer).GetField("annotationList", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         var leftList = (ListBox?)listField?.GetValue(annotationWindow) ?? throw new Exception("标注模式缺少左侧图片列表");
-        if (leftList.Items.Count != annotationEntries.Length) throw new Exception("左栏图片数量错误：" + leftList.Items.Count);
+        var filter = ((DockPanel)leftList.Parent).Children.OfType<CheckBox>().Single();
+        if (!Equals(filter.Content, "仅看已标注") || filter.IsChecked != true || leftList.Items.Count != 1)
+            throw new Exception("直接打开已标注图片时应默认筛选已标注图片");
         var firstItem = leftList.Items.OfType<ImageThumbItem>().First();
         if (firstItem.BadgeVisibility != Visibility.Visible || leftList.Items.OfType<ImageThumbItem>().Skip(1).Any(item => item.Annotated))
             throw new Exception("只有实际标注过的图片应显示角标");
-        await WaitAsync(() => FindTextBlocks(annotationWindow).Any(block => block.Text == "已标注 2 次"));
+        await WaitAsync(() => FindButton(annotationWindow, "已标注 2 次，查看标注历史") is { IsEnabled: true });
         if (!FindTextBlocks(annotationWindow).Any(block => block.Text == annotationEntries[0].Name && block.Parent is StackPanel))
             throw new Exception("标注表单应显示当前图片名");
         if (!FindTextBlocks(annotationWindow).Any(block => block.Text == $"已标注 1 / {annotationEntries.Length} 张"))
             throw new Exception("进度必须按已标注图片数计算");
         var historyButton = FindButton(annotationWindow, "已标注 2 次，查看标注历史") ?? throw new Exception("缺少图片历史入口");
         if (historyButton.ToolTip is not string summary
-            || !summary.StartsWith("最近一次 · 外观异常 / 重新拍摄", StringComparison.Ordinal))
+            || !summary.Contains("最近一次 · 外观异常 / 重新拍摄", StringComparison.Ordinal))
             throw new Exception("历史入口的悬停提示应显示最近一次标注");
         historyButton.ApplyTemplate();
         if (historyButton.FocusVisualStyle is not null
             || historyButton.Template.FindName("Chrome", historyButton) is not null)
             throw new Exception("已标注次数应使用不绘制焦点外框的按钮模板");
         annotationWindow.UpdateLayout();
-        var historyIcon = ((StackPanel)historyButton.Content).Children.OfType<System.Windows.Shapes.Path>().Single();
+        var historyIcon = ((StackPanel)historyButton.Content).Children.OfType<System.Windows.Shapes.Path>()
+            .Single(icon => icon.RenderTransform is RotateTransform);
         var pen = new Pen(historyIcon.Stroke, historyIcon.StrokeThickness)
         {
             LineJoin = historyIcon.StrokeLineJoin,
@@ -198,6 +201,8 @@ internal static partial class RemoteWindowChecks
         var historyRows = historyPanel.Children.OfType<Border>().Select(record => (Grid)record.Child).ToArray();
         if (!historyPanel.IsVisible || historyRows.Length != 2)
             throw new Exception("历史应逐条显示当前图片的有效标注");
+        if (filter.IsChecked != true || leftList.Items.Count != 1 || annotationWindow.CurrentPath != annotationEntries[0].Path)
+            throw new Exception("绿勾应勾选仅看已标注，并保留当前已标注图片");
         static void CheckHistoryRecord(Grid fields, params (string Label, string Value)[] expected)
         {
             if (fields.RowDefinitions.Count != expected.Length) throw new Exception("标注历史字段行数不对");
@@ -222,6 +227,8 @@ internal static partial class RemoteWindowChecks
         if (caption.Text != $"01_{annotationEntries[0].Name}") throw new Exception("图片编号应使用下划线连接文件名");
         if (((SolidColorBrush)caption.Foreground).Color != ((SolidColorBrush)annotationWindow.FindResource("SuccessBrush")).Color)
             throw new Exception("已标注图片的文件名应为绿色");
+        filter.IsChecked = false;
+        filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         var note = (TextBox)AnnotationField(annotationWindow, "noteBox");
         var preview = (Grid)typeof(ImageViewer).GetField("stage", viewerFields)!.GetValue(annotationWindow)!;
         var source = PresentationSource.FromVisual(annotationWindow);
@@ -273,19 +280,17 @@ internal static partial class RemoteWindowChecks
             throw new Exception("窄窗口滚动表单时，提交和撤销按钮应固定且可见");
         leftList.SelectedIndex = 1;
         await WaitAsync(() => annotationWindow.CurrentPath == annotationEntries[1].Path);
-        await WaitAsync(() => FindTextBlocks(annotationWindow).Any(block => block.Text == "未标注"));
+        await WaitAsync(() => FindButton(annotationWindow, "本批已标注，当前图片未标注，查看已标注图片") is { IsEnabled: true });
         if (!FindTextBlocks(annotationWindow).Any(block => block.Text == annotationEntries[1].Name && block.Parent is StackPanel)
-            || historyButton.ToolTip is not null)
+            || historyPanel.IsVisible || (historyButton.ToolTip as string)?.Contains("最近一次", StringComparison.Ordinal) != false)
             throw new Exception("切到未标注图片时应更新文件名并清除上一张的标注摘要提示");
         annotationWindow.Width = annotationWindow.MinWidth;
         CheckAnnotationTitle(annotationWindow, annotationEntries[1].Name, annotationPath);
         leftList.SelectedIndex = 1;
         await WaitAsync(() => annotationWindow.CurrentPath == annotationEntries[1].Path);
-        var filter = ((DockPanel)leftList.Parent).Children.OfType<CheckBox>().Single();
-        if (!Equals(filter.Content, "仅看已标注")) throw new Exception("图片列表筛选应为仅看已标注");
-        filter.IsChecked = true;
-        filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-        await WaitAsync(() => leftList.Items.Count == 1 && annotationWindow.CurrentPath == annotationEntries[0].Path);
+        historyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await WaitAsync(() => filter.IsChecked == true && leftList.Items.Count == 1
+            && annotationWindow.CurrentPath == annotationEntries[0].Path && historyPanel.IsVisible);
         await annotationWindow.MoveAsync(-1);
         if (annotationWindow.CurrentPath != annotationEntries[0].Path) throw new Exception("已标注筛选时切图应跳过未标注图片");
         filter.IsChecked = false;

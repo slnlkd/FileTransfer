@@ -69,7 +69,9 @@ internal sealed class ContinuousAnnotationBar
         AddProgressIcon(remainingGeometry, "剩余未标注批次", remainingBrush);
         AddProgress($" {session.Remaining}", remainingBrush);
         AddProgress(saved, session.Error.Length > 0 || imageFailed ? "DangerBrush" : "SuccessBrush");
-        string description = $"{session.Equipment} · {session.Date:yyyy.MM.dd} · 批次 {session.CurrentBatch?.Name} · 已标注 {session.Completed}/{session.Total} · 剩余 {session.Remaining} 批" + saved;
+        var date = session.CurrentData?.Context.BatchDate ?? session.Date;
+        string batchDescription = session.CurrentBatch is { } batch ? $" · {date:yyyy.MM.dd} · 批次 {batch.Name}" : "";
+        string description = $"{session.Equipment}{batchDescription} · 已标注 {session.Completed}/{session.Total} · 剩余 {session.Remaining} 批" + saved;
         StatusView.ToolTip = description;
         System.Windows.Automation.AutomationProperties.SetHelpText(StatusView, description);
         ActionsView.ToolTip = StatusView.ToolTip;

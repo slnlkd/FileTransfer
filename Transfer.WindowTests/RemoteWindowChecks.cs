@@ -650,14 +650,16 @@ internal static partial class RemoteWindowChecks
                 ?? throw new Exception("缺少日志按钮")).Content;
             var reportButton = FindButton(updateClient, "标注报表") ?? throw new Exception("缺少标注报表按钮");
             if (reportButton.Content is not System.Windows.Shapes.Path reportGlyph
-                || !ReferenceEquals(reportButton.Style, updateClient.FindResource("RoundIconButton")))
+                || !ReferenceEquals(reportButton.Style.BasedOn, updateClient.FindResource("RoundIconButton")))
                 throw new Exception("标注报表应使用与主题和日志一致的圆形图标按钮");
+            double iconSize = (double)updateClient.FindResource("IconCanvasSize");
             foreach (var glyph in new[] { reportGlyph, themeGlyph, logsGlyph })
             {
                 Console.WriteLine($"工具栏图标尺寸：{glyph.Name}，容器 {glyph.ActualWidth} × {glyph.ActualHeight}，图形 {glyph.RenderedGeometry.Bounds}");
-                if (glyph.ActualWidth <= 0 || glyph.ActualWidth > 14.01 || Math.Abs(glyph.ActualHeight - 14) > 0.01
-                    || glyph.RenderedGeometry.Bounds.Height > 14.01)
-                    throw new Exception("实际窗口中的报表、主题与日志图标应限制在 14 个逻辑像素内");
+                if (Math.Abs(glyph.ActualWidth - iconSize) > 0.01 || Math.Abs(glyph.ActualHeight - iconSize) > 0.01
+                    || glyph.RenderedGeometry.Bounds.IsEmpty || glyph.RenderedGeometry.Bounds.Width > iconSize
+                    || glyph.RenderedGeometry.Bounds.Height > iconSize)
+                    throw new Exception($"实际窗口中的报表、主题与日志图标应适配 {iconSize} 个逻辑像素的统一画布");
             }
             if (Environment.GetEnvironmentVariable("FILETRANSFER_TOOLBAR_PREVIEW") is { Length: > 0 } previewPath)
             {

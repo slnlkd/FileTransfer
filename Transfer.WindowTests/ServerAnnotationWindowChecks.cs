@@ -61,13 +61,24 @@ internal static partial class RemoteWindowChecks
             Prepare(viewer); viewer.Show();
             await WaitAsync(() => FindButtonByContent(viewer, "撤销标注") is { IsVisible: true } && FindImage(viewer)?.Source is not null);
             CheckStatusColor(FindDescendant<ServerAnnotationPanel>(viewer)!, "已标注 1 次", "SuccessBrush");
+            var filter = FindDescendant<CheckBox>(viewer);
+            if (filter is not { IsChecked: true } || !Equals(filter.Content, "仅看已标注"))
+                throw new Exception("打开已标注图片时应默认勾选筛选");
+            filter.IsChecked = false;
+            filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             await viewer.MoveAsync(1);
             panel = FindDescendant<ServerAnnotationPanel>(viewer)!;
             CheckStatusColor(panel, "本批已标注，当前图片未标注", "SuccessBrush");
-            if (panel.Model.IsEditing || FindButtonByContent(viewer, "提交标注") is not { IsVisible: true }
-                || FindButton(viewer, "本批已标注，当前图片未标注") is not { IsEnabled: false })
-                throw new Exception("批次绿色状态不能把未标注图片当成修改或显示其他图片的历史");
-            await viewer.MoveAsync(-1);
+            if (panel.Model.IsEditing || panel.Model.History.Count != 0 || FindButtonByContent(viewer, "提交标注") is not { IsVisible: true })
+                throw new Exception("切换前未标注图片必须保留自己的提交状态");
+            var viewAnnotated = FindButton(viewer, "本批已标注，当前图片未标注，查看已标注图片");
+            if (viewAnnotated is not { IsEnabled: true })
+                throw new Exception("当前图未标注时也应能通过绿勾查看本批已标注图片");
+            viewAnnotated.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => viewer.CurrentPath == images[0].Path
+                && FindTextBlock(panel, "服务端表单") is { IsVisible: true });
+            if (filter?.IsChecked != true || !Equals(filter.Content, "仅看已标注") || !panel.Model.IsEditing)
+                throw new Exception("绿勾应默认勾选仅看已标注并进入有历史的图片");
             FindButtonByContent(viewer, "撤销标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !viewer.IsVisible);
             if ((await endpoint.GetAnnotationHistoryAsync(folder)).Length != 0 || viewer.AnnotationSubmitted)
@@ -86,7 +97,8 @@ internal static partial class RemoteWindowChecks
 
     private static void CheckStatusColor(ServerAnnotationPanel panel, string text, string brushKey)
     {
-        var button = FindButton(panel, text) ?? FindButton(panel, text + "，查看标注历史");
+        var button = FindButton(panel, text) ?? FindButton(panel, text + "，查看标注历史")
+            ?? FindButton(panel, text + "，查看已标注图片");
         var status = button is null ? null : FindDescendant<System.Windows.Shapes.Path>(button);
         if (status is not { IsVisible: true } || !Equals(status.Stroke, panel.FindResource(brushKey)))
             throw new Exception($"标注状态颜色不正确：{text}");

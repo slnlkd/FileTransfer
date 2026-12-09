@@ -79,6 +79,7 @@ internal static partial class RemoteWindowChecks
         }
         foreach (string batch in batches) WriteImage(datePath + batch);
         WriteImage("A601/20261204/184_3");
+        WriteImage("A601/20261203/184_3");
         string repositoryPath = Path.Combine(temp, "continuous-annotations.json");
         await File.WriteAllTextAsync(repositoryPath, JsonSerializer.Serialize(new
         {
@@ -90,8 +91,9 @@ internal static partial class RemoteWindowChecks
         await using var service = new RemoteFileService(root, repository)
         {
             ListFilter = (_, _, entries) => Task.FromResult(new RemoteFilterResult(entries)),
-            NgBatchQuery = (_, _, _, _) => Task.FromResult(batches.Select(batch => new RemoteBatchKey(new(2026, 12, 5), batch))
-                .Append(new(new(2026, 12, 4), "184_3")).ToArray())
+            NgBatchQuery = (_, from, to, _) => Task.FromResult(batches.Select(batch => new RemoteBatchKey(new(2026, 12, 5), batch))
+                .Append(new(new(2026, 12, 4), "184_3")).Append(new(new(2026, 12, 3), "184_3"))
+                .Where(batch => batch.Date >= from && batch.Date <= to).ToArray())
         };
         service.Start(0);
         var endpoint = new RemoteFileClient("127.0.0.1", service.Port);
@@ -101,8 +103,8 @@ internal static partial class RemoteWindowChecks
         try
         {
             await browser.ConnectAsync(endpoint);
-            ((TextBox)NgPart(browser, "NgStartDate")).Text = "2026-12-04";
-            ((TextBox)NgPart(browser, "NgEndDate")).Text = "2026-12-05";
+            ((DatePicker)NgPart(browser, "NgStartDate")).SelectedDate = new(2026, 12, 4);
+            ((DatePicker)NgPart(browser, "NgEndDate")).SelectedDate = new(2026, 12, 5);
             typeof(ClientBrowser).GetMethod("SetLocalFilter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(browser, ["ng"]);
             await WaitAsync(() => !browser.IsBusy);
@@ -233,7 +235,31 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => !last.IsVisible);
             if (!((TextBlock)browser.FindName("StatusText")).Text.Contains("当日 NG 批次已全部标注完成"))
                 throw new Exception("最后一批成功应自动关窗并在主页提示完成");
-            Console.WriteLine("通过：连续标注日期入口、同窗切批、完整批次提示、失败草稿、下一批重试、跳过、日期边界、恢复与断线停止");
+            var pageStart = FindButton(overview, "连续标注当前页面") ?? throw new Exception("工具栏缺少连续标注入口");
+            ((DatePicker)NgPart(browser, "NgStartDate")).SelectedDate = new(2026, 12, 3);
+            if (pageStart.IsEnabled) throw new Exception("改动日期后不能用旧结果启动连续标注");
+            FindButton(overview, "查询")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !browser.IsBusy && pageStart.IsEnabled);
+            ((RadioButton)NgPart(browser, "NgDoneFilter")).IsChecked = true;
+            if (pageStart.IsEnabled) throw new Exception("仅显示已标注时没有可开始的批次");
+            ((RadioButton)NgPart(browser, "NgPendingFilter")).IsChecked = true;
+            pageStart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitAsync(() => !browser.IsBusy && host.OwnedWindows.OfType<ImageViewer>().Any());
+            var acrossDays = host.OwnedWindows.OfType<ImageViewer>().Single();
+            foreach (string date in new[] { "20261204", "20261203" })
+            {
+                await WaitAsync(() => acrossDays.CurrentPath == $"A601/{date}/184_3/image.png"
+                    && FindImage(acrossDays)?.Source is not null && ((Button)AnnotationField(acrossDays, "categoryPicker")).IsEnabled);
+                if (host.OwnedWindows.OfType<ImageViewer>().Single() != acrossDays)
+                    throw new Exception("跨日期时须继续使用原标注窗口");
+                SelectAnnotationOption(acrossDays, "categoryPicker", "测试归类");
+                SelectAnnotationOption(acrossDays, "planPicker", "测试方案");
+                FindButtonByContent(acrossDays, "提交标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            await WaitAsync(() => !acrossDays.IsVisible && !pageStart.IsEnabled);
+            if (!((TextBlock)browser.FindName("StatusText")).Text.Contains("当前页面 NG 批次已全部标注完成"))
+                throw new Exception("工具栏连续标注结束时应提示当前页面完成");
+            Console.WriteLine("通过：连续标注单日和总览入口、同窗跨日期、完整批次、重试和跳过、筛选、断线停止及完成关窗");
         }
         finally { await CloseAsync(host); }
     }

@@ -2,6 +2,7 @@ extern alias RemoteClient;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using Transfer.Core.Remote;
@@ -31,8 +32,16 @@ internal static class NgOverviewViewChecks
             host.Show();
             model.SetPath("A601");
             Call("EnsureDefaultDates", new DateTime(2026, 11, 20));
-            var start = Part<TextBox>("NgStartDate"); var end = Part<TextBox>("NgEndDate");
-            Check(start.Text == "2026-11-13" && end.Text == "2026-11-19", "组件默认查询截至昨天的近七天");
+            var start = Part<DatePicker>("NgStartDate"); var end = Part<DatePicker>("NgEndDate");
+            string StartText() => (string)type.GetProperty("StartText")!.GetValue(view)!;
+            string EndText() => (string)type.GetProperty("EndText")!.GetValue(view)!;
+            Check(start.SelectedDate == new DateTime(2026, 11, 13) && end.SelectedDate == new DateTime(2026, 11, 19), "组件默认查询截至昨天的近七天");
+            start.ApplyTemplate();
+            var calendarButton = (Button)start.Template.FindName("PART_Button", start);
+            var editor = (DatePickerTextBox)start.Template.FindName("PART_TextBox", start);
+            calendarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(start.IsDropDownOpen && editor.IsVisible, "日历按钮应打开日期选择器，并保留文本编辑");
+            start.IsDropDownOpen = false;
             int queries = 0, returns = 0, copies = 0;
             string? opened = null;
             Subscribe("QueryRequested", _ => queries++);
@@ -40,14 +49,15 @@ internal static class NgOverviewViewChecks
             Subscribe("BatchOpenRequested", args => opened = ((RemoteNgBatch)args.GetType().GetProperty("Batch")!.GetValue(args)!).Path);
             Subscribe("BatchCopyRequested", _ => copies++);
             Part<Button>("NgTodayButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(queries == 1 && start.Text == DateTime.Today.ToString("yyyy-MM-dd") && end.Text == start.Text, "今天快捷日期应只查询当天并只发出一次查询请求");
-            start.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
-            Check(queries == 2, "日期输入 Enter 应向宿主请求查询");
+            Check(queries == 1 && start.SelectedDate == DateTime.Today && end.SelectedDate == start.SelectedDate, "今天快捷日期应只查询当天并只发出一次查询请求");
+            editor.Text = "2026-11-19";
+            editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Check(queries == 2 && StartText() == "2026-11-19", "日期输入 Enter 应采用输入日期并向宿主请求查询");
             Part<Button>("NgOverviewReturnButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(returns == 1, "返回只通知宿主而不自行切换浏览器");
-            start.Text = "2026-11-19"; end.Text = "2026-11-20";
+            start.SelectedDate = new(2026, 11, 19); end.SelectedDate = new(2026, 11, 20);
             RemoteNgDay[] days = [new(new(2026, 11, 20), [new("181_3", "A601/20261120/181_3", false), new("182_3", "A601/20261120/182_3", true)])];
-            await model.QueryAsync(start.Text, end.Text, (_, _, _, _) => Task.FromResult(days));
+            await model.QueryAsync(StartText(), EndText(), (_, _, _, _) => Task.FromResult(days));
             Call("Render", true);
             host.UpdateLayout();
             Check(Part<System.Windows.Documents.Run>("NgAllCount").Text.Trim() == "2"
@@ -59,11 +69,11 @@ internal static class NgOverviewViewChecks
             Check(progressButton.Content is StackPanel && progressButton.IsEnabled, "日期进度本身应为连续标注入口");
             var progressMark = ((StackPanel)progressButton.Content).Children.OfType<Control>().Single();
             progressMark.ApplyTemplate();
-            Check(Descendants<System.Windows.Shapes.Path>(progressMark).Any()
-                && Descendants<System.Windows.Shapes.Ellipse>(progressMark).Single().Fill == view.FindResource("AnnotationActionBrush"),
-                "未完成日期的进度圆点应显示琥珀色连续标注图标");
-            Check(Descendants<System.Windows.Shapes.Path>(progressMark).Single().Fill is SolidColorBrush { Color: var arrowInk }
-                && arrowInk == Colors.White, "连续入口箭头应为白色");
+            var dateIcon = Descendants<System.Windows.Shapes.Path>(progressMark).Single();
+            var toolbarIcon = (System.Windows.Shapes.Path)Part<Button>("NgPageAnnotationButton").Content;
+            Check(dateIcon.Data.ToString() == toolbarIcon.Data.ToString()
+                && dateIcon.Stroke == toolbarIcon.Stroke && dateIcon.Stroke == view.FindResource("AnnotationActionBrush"),
+                "日期入口与工具栏应使用同一琥珀色描边播放图标");
             var dayExpander = Descendants<Expander>(view).Single();
             bool wasExpanded = dayExpander.IsExpanded;
             var click = new RoutedEventArgs(Button.ClickEvent);
@@ -104,16 +114,16 @@ internal static class NgOverviewViewChecks
             panel.Children.Add(second);
             ((RadioButton)second.FindName("NgDoneFilter")).IsChecked = true;
             Check(Part<RadioButton>("NgPendingFilter").IsChecked == true, "同一窗口中不同组件的状态筛选不得互相取消");
-            start.Text = "2026-11-31";
+            start.SelectedDate = null;
             Check(!model.HasResult && Part<ItemsControl>("NgOverviewDays").Items.Count == 0, "日期更改应清空旧结果");
-            await model.QueryAsync(start.Text, end.Text, (_, _, _, _) => throw new Exception("无效日期不应访问网络"));
+            await model.QueryAsync(StartText(), EndText(), (_, _, _, _) => throw new Exception("无效日期不应访问网络"));
             Call("Render", true);
             Part<RadioButton>("NgDoneFilter").IsChecked = true;
             Check(Part<TextBlock>("NgOverviewMessage").Text.Contains("有效日期"), "无结果时切筛选保留日期错误提示");
-            start.Text = "2026-11-19";
+            start.SelectedDate = new(2026, 11, 19);
             var pending = new TaskCompletionSource<RemoteNgDay[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationToken queryToken = default;
-            var query = model.QueryAsync(start.Text, end.Text, (_, _, _, ct) => { queryToken = ct; return pending.Task; });
+            var query = model.QueryAsync(StartText(), EndText(), (_, _, _, ct) => { queryToken = ct; return pending.Task; });
             host.Content = null;
             await System.Windows.Threading.Dispatcher.Yield();
             Check(queryToken.IsCancellationRequested, "组件卸载应取消未完成查询");

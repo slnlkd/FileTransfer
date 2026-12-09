@@ -48,11 +48,16 @@ internal static partial class RemoteWindowChecks
             try
             {
                 await WaitAsync(() => FindImage(viewer)?.Source is not null && panel.Model.Dictionary.Categories.Length > 0);
+                var filter = FindDescendant<CheckBox>(viewer)!;
+                if (filter.IsChecked == true)
+                {
+                    filter.IsChecked = false;
+                    filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                }
                 panel.Model.Category = "归类"; panel.Model.Plan = "方案";
                 writing = revoke ? panel.Model.RevokeAsync() : panel.Model.SubmitAsync();
                 await repository.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 panel.Model.DiscardDraft();
-                var filter = FindDescendant<CheckBox>(viewer)!;
                 filter.IsChecked = true;
                 filter.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                 if (filter.IsChecked != false || viewer.CurrentPath != images[0].Path)
