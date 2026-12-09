@@ -33,6 +33,7 @@ internal static partial class RemoteWindowChecks
             case "report-state": await ReportViewModelChecks.RunAsync(); break;
             case "viewer-state": await ViewerStateChecks.RunAsync(); break;
             case "ng-overview": await NgOverviewViewChecks.RunAsync(); break;
+            case "continuous-annotation": await DayAnnotationChecks.RunStateAsync(); await CheckContinuousAnnotationAsync(temp); break;
             case "navigation": await CheckNavigationBusyAsync(temp); break;
             case "images": await CheckImageViewerGroupAsync(temp); break;
             case "logs": await CheckLogDirectoryOpeningAsync(temp); break;
@@ -59,6 +60,7 @@ internal static partial class RemoteWindowChecks
         await ReportViewModelChecks.RunAsync();
         await ViewerStateChecks.RunAsync();
         await NgOverviewViewChecks.RunAsync();
+        await DayAnnotationChecks.RunStateAsync();
         await CheckBatchIdentityAsync(temp);
         CheckLegacyClientSettingsMigration(temp);
         await CheckNavigationBusyAsync(temp);
@@ -68,6 +70,7 @@ internal static partial class RemoteWindowChecks
         await CheckAnnotationWriteNavigationAsync(temp);
         await CheckAnnotationReportWindowAsync(temp);
         await CheckNextNgBatchAsync(temp);
+        await CheckContinuousAnnotationAsync(temp);
         string root = Path.Combine(temp, "remote-ui"); Directory.CreateDirectory(root);
         Directory.CreateDirectory(Path.Combine(root, "文本"));
         await File.WriteAllTextAsync(Path.Combine(root, "文本", "编辑.json"), "{\"值\":1}");

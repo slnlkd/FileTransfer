@@ -12,7 +12,6 @@ internal sealed class BrowserAnnotationWorkflow(RemoteFileClient endpoint) : IDi
     private readonly Dictionary<string, object> pendingRevocations = new(StringComparer.Ordinal);
     private ListingStatus? listing;
 
-    internal sealed record WindowData(RemoteEntry[] Images, AnnotationContext Context, int HistoryCount);
     internal sealed record WriteResult(string Folder, string? ImageName, RemoteAnnotation? ImageAnnotation,
         RemoteAnnotation? BatchAnnotation, bool BatchHasAnnotations);
     private sealed record ListingStatus(string Path, bool ShowsImages, Dictionary<string, RemoteAnnotation>? Index, string? Error);
@@ -97,14 +96,16 @@ internal sealed class BrowserAnnotationWorkflow(RemoteFileClient endpoint) : IDi
                 && string.Equals(current.FolderPath, edited.FolderPath, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(current.ImageName, edited.ImageName, StringComparison.OrdinalIgnoreCase);
 
-    public async Task<WindowData> LoadAsync(DirectoryNavigationState navigation, string folder, bool fromNg)
+    public async Task<AnnotationBatchData> LoadAsync(DirectoryNavigationState navigation, string folder, bool fromNg,
+        CancellationToken ct = default, bool fresh = false)
     {
         long started = Stopwatch.GetTimestamp();
         string displayPath = (navigation.RootName ?? "共享根目录") + "/" + folder;
-        var listing = navigation.GetUnfilteredAsync(folder);
-        var historyRead = ReadHistoryAsync(folder);
-        var targetRead = fromNg ? ReadTargetAsync(folder) : Task.FromResult<RemoteAnnotationTarget?>(null);
+        var listing = fresh ? ReadFreshDirectoryAsync(folder, ct) : navigation.GetUnfilteredAsync(folder, ct);
+        var historyRead = ReadHistoryAsync(folder, ct);
+        var targetRead = fromNg ? ReadTargetAsync(folder, ct) : Task.FromResult<RemoteAnnotationTarget?>(null);
         await Task.WhenAll(listing, historyRead, targetRead);
+        ct.ThrowIfCancellationRequested();
 
         var (history, historyError) = await historyRead;
         var context = new AnnotationContext(folder, displayPath, history)
@@ -117,9 +118,13 @@ internal sealed class BrowserAnnotationWorkflow(RemoteFileClient endpoint) : IDi
         return new((await listing).Where(entry => entry.IsImage).ToArray(), context, history.Length);
     }
 
-    private async Task<(RemoteAnnotation[] History, string? Error)> ReadHistoryAsync(string folder)
+    private async Task<RemoteEntry[]> ReadFreshDirectoryAsync(string folder, CancellationToken ct) =>
+        (await endpoint.CallAsync(new("list", folder), ct)).Entries ?? [];
+
+    private async Task<(RemoteAnnotation[] History, string? Error)> ReadHistoryAsync(string folder, CancellationToken ct = default)
     {
-        try { return (await endpoint.GetAnnotationHistoryAsync(folder), null); }
+        try { return (await endpoint.GetAnnotationHistoryAsync(folder, ct), null); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             Log.Warning(ex, "读取对线标注失败；目录 {RemoteDirectory}", folder);
@@ -127,9 +132,10 @@ internal sealed class BrowserAnnotationWorkflow(RemoteFileClient endpoint) : IDi
         }
     }
 
-    private async Task<RemoteAnnotationTarget?> ReadTargetAsync(string folder)
+    private async Task<RemoteAnnotationTarget?> ReadTargetAsync(string folder, CancellationToken ct)
     {
-        try { return await endpoint.GetAnnotationTargetAsync(folder); }
+        try { return await endpoint.GetAnnotationTargetAsync(folder, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             Log.Warning(ex, "定位 NG 结果失败；目录 {RemoteDirectory}", folder);

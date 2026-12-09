@@ -268,17 +268,33 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => FindButton(viewer, "添加到备注：预置备注") is not null);
             var remarkScroll = (ScrollViewer)AnnotationField(viewer, "remarkScroll");
             remarkScroll.UpdateLayout();
-            if (remarkScroll.Height != 288 || remarkScroll.Visibility != Visibility.Visible
+            if (remarkScroll.Height < 32 || remarkScroll.Height > 288 || remarkScroll.Visibility != Visibility.Visible
                 || remarkScroll.ScrollableHeight <= 0 || remarkScroll.VerticalScrollBarVisibility != ScrollBarVisibility.Auto)
-                throw new Exception("备注标签区应固定九行高度，更多标签在区域内滚动");
-            var contextBlock = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "A601 · 2026-11-20 · 批次 1001")
+                throw new Exception("备注标签区应在可用空间内自适应且最多九行，更多标签在区域内滚动");
+            DependencyObject? formParent = VisualTreeHelper.GetParent(remarkScroll);
+            while (formParent is not null && formParent is not ScrollViewer) formParent = VisualTreeHelper.GetParent(formParent);
+            var formScroll = formParent as ScrollViewer ?? throw new Exception("标注表单缺少整页滚动兜底");
+            formScroll.ScrollToTop();
+            viewer.UpdateLayout();
+            foreach (string fieldName in new[] { "noteBox", "operatorBox" })
+            {
+                var field = (FrameworkElement)AnnotationField(viewer, fieldName);
+                double top = field.TranslatePoint(new Point(), formScroll).Y;
+                if (top < -2 || top + field.ActualHeight > formScroll.ViewportHeight + 2)
+                    throw new Exception("标签区应给备注和操作人保留可见空间：" + fieldName);
+            }
+            var contextBlock = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "A601 · 2026-11-20 · 1001")
                 ?? throw new Exception("标注窗口应显示机台、日期和批次");
             if (contextBlock.Foreground is not SolidColorBrush contextInk
                 || contextInk.Color != ((SolidColorBrush)viewer.FindResource("AccentBrush")).Color)
                 throw new Exception("批次信息应使用强调色高亮显示");
-            if (!FindTextBlocks(viewer).Any(block => block.Text.StartsWith("第 ", StringComparison.Ordinal)
-                    && block.Text.EndsWith(" / 2 张", StringComparison.Ordinal)))
+            if (!FindTextBlocks(viewer).Any(block => System.Windows.Automation.AutomationProperties.GetName(block) == "图片位置"
+                    && block.Text.EndsWith(" / 2", StringComparison.Ordinal) && !block.Text.StartsWith("第", StringComparison.Ordinal)))
                 throw new Exception("标注窗口应显示当前图片在批次中的位置");
+            var pendingState = FindButton(viewer, "未标注") ?? throw new Exception("状态图标应保留未标注悬停说明");
+            if (FindDescendant<System.Windows.Shapes.Path>(pendingState) is not { IsVisible: true } statusGlyph
+                || statusGlyph.Stroke != viewer.FindResource("WarningBrush"))
+                throw new Exception("未标注状态应显示琥珀色图标");
             var categoryPlaceholder = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "请选择异常归类")
                 ?? throw new Exception("异常归类应显示占位提示");
             if (categoryPlaceholder.Foreground is not SolidColorBrush placeholderInk
@@ -645,8 +661,10 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("无效日期查询后切换筛选应保留错误提示并清除旧结果");
             CheckFilterCounts("", "", "");
             var today = DateTime.Today;
+            var yesterday = today.AddDays(-1);
+            Directory.CreateDirectory(Path.Combine(root, "A601", yesterday.ToString("yyyyMMdd")));
             Directory.CreateDirectory(Path.Combine(root, "A601", today.ToString("yyyyMMdd")));
-            async Task CheckDatePreset(string label, DateTime expectedStart)
+            async Task CheckDatePreset(string label, DateTime expectedStart, DateTime expectedEnd)
             {
                 var observed = new TaskCompletionSource<(DateTime Start, DateTime End)>(TaskCreationOptions.RunContinuationsAsynchronously);
                 service.NgBatchQuery = (_, start, end, _) =>
@@ -658,9 +676,9 @@ internal static partial class RemoteWindowChecks
                 preset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var range = await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await WaitAsync(() => !browser.IsBusy);
-                if (range.Start != expectedStart || range.End != today.AddDays(1)
+                if (range.Start != expectedStart || range.End != expectedEnd.AddDays(1)
                     || startInput.Text != expectedStart.ToString("yyyy-MM-dd")
-                    || ((TextBox)NgPart(browser, "NgEndDate")).Text != today.ToString("yyyy-MM-dd")
+                    || ((TextBox)NgPart(browser, "NgEndDate")).Text != expectedEnd.ToString("yyyy-MM-dd")
                     || pendingFilter.IsChecked != true)
                     throw new Exception("日期快捷筛选应立即查询正确范围，并保留标注状态筛选：" + label);
                 if (!System.Windows.Controls.Primitives.Selector.GetIsSelected(preset)
@@ -677,8 +695,8 @@ internal static partial class RemoteWindowChecks
                 if (queryControls.Any(control => Math.Abs(control.ActualHeight - 30) > 0.5))
                     throw new Exception("查询输入框、操作按钮和状态筛选应统一为 30 个逻辑像素高");
             }
-            await CheckDatePreset("今天", today);
-            await CheckDatePreset("近 7 天", today.AddDays(-6));
+            await CheckDatePreset("今天", today, today);
+            await CheckDatePreset("近 7 天", yesterday.AddDays(-6), yesterday);
             // 用相对日期，避免写死某天时正好落在「近 7 天」的起始日上（原写法在 2026-11-25 会误判）。
             startInput.Text = today.AddDays(-3).ToString("yyyy-MM-dd");
             if (System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgTodayButton"))

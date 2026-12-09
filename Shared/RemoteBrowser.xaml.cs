@@ -31,6 +31,7 @@ public partial class RemoteBrowser : UserControl
     private bool busy => operations.IsBusy;
     private readonly ViewerCoordinator viewers = new();
     private BrowserAnnotationWorkflow? annotationWorkflow;
+    private DayAnnotationSession? dayAnnotationSession;
     private ImageViewer? annotationWindow => viewers.AnnotationWindow;
     private bool rebuilding;
     private bool suppressTreeSelected;
@@ -103,6 +104,11 @@ public partial class RemoteBrowser : UserControl
             if (request.SessionVersion == connectionVersion && CanOpenAnnotation)
                 await CopyToClipboardAsync(BatchEntry(request.Batch));
         };
+        NgOverviewPanel.DayAnnotationRequested += async (_, request) =>
+        {
+            if (request.SessionVersion == connectionVersion && CanOpenAnnotation)
+                await ExecuteAsync(ct => StartDayAnnotationAsync(request.Date, ct), cancellable: true);
+        };
         viewers.AnnotationWindowChanged += UpdateAnnotateButton;
         navigation.PageReceived += page => annotationWorkflow?.ApplyListingRows(page);
         busyIndicatorTimer.Tick += (_, _) => DisplayBusyIndicator();
@@ -133,6 +139,7 @@ public partial class RemoteBrowser : UserControl
     {
         ct.ThrowIfCancellationRequested();
         if (busy) throw new IOException("当前操作尚未结束，请稍后重新连接");
+        dayAnnotationSession?.Stop("连接已切换，请关闭窗口后重新开始连续标注");
         int connection = ++connectionVersion;
         NgOverviewPanel.SessionVersion = connection;
         ngProgress.CancelReconcile();
@@ -163,6 +170,7 @@ public partial class RemoteBrowser : UserControl
     }
     public void Disconnect()
     {
+        dayAnnotationSession?.Stop("连接已断开，请重新连接后开始连续标注");
         connectionVersion++;
         NgOverviewPanel.SessionVersion = connectionVersion;
         annotationWorkflow?.Dispose();
@@ -679,6 +687,7 @@ public partial class RemoteBrowser : UserControl
     }
     private void Browser_Unloaded(object sender, RoutedEventArgs e)
     {
+        dayAnnotationSession?.Stop("浏览器已关闭，连续标注已停止");
         ngProgress.CancelReconcile();
         annotationWorkflow?.InvalidateRevocations();
         HideBusy();
@@ -802,7 +811,8 @@ public partial class RemoteBrowser : UserControl
         bool Current() => connection == connectionVersion && ReferenceEquals(client, endpoint) && version == navigationVersion
             && path == ngOverviewPath && NgOverviewPanel.Visibility == Visibility.Visible && NgOverviewPanel.IsLoaded
             && startText == NgOverviewPanel.StartText.Trim() && endText == NgOverviewPanel.EndText.Trim();
-        bool loaded = await ngProgress.QueryAsync(startText, endText, endpoint.GetNgOverviewAsync, ct, Current, background);
+        bool loaded = await ngProgress.QueryAsync(startText, endText, endpoint.GetNgOverviewAsync, ct, Current, background,
+            endpoint.GetAnnotationStatisticsAsync);
         if (!Current()) return;
         if (background && !loaded) return;
         NgOverviewPanel.Render(keepScroll: true);
@@ -888,6 +898,103 @@ public partial class RemoteBrowser : UserControl
         Log.Information("打开标注窗口；对线文件夹 {RemoteFolder}，图片数 {ImageCount}，标注记录数 {AnnotationCount}",
             folder, data.Images.Length, data.HistoryCount);
         SetStatus("标注：" + Path.GetFileName(folder), "MutedBrush");
+    }
+
+    private async Task StartDayAnnotationAsync(DateTime date, CancellationToken ct)
+    {
+        var workflow = annotationWorkflow;
+        if (workflow is null || ngProgress.Days.FirstOrDefault(day => day.Date.Date == date.Date) is not { } day) return;
+        var endpoint = Endpoint;
+        int connection = connectionVersion;
+        string? overview = ngOverviewPath;
+        string from = NgOverviewPanel.StartText, to = NgOverviewPanel.EndText;
+        bool Current() => IsLoaded && connection == connectionVersion && ReferenceEquals(client, endpoint)
+            && ReferenceEquals(annotationWorkflow, workflow);
+        bool CurrentOverview() => Current() && overview == ngOverviewPath && ngOverviewHasResult
+            && from == NgOverviewPanel.StartText && to == NgOverviewPanel.EndText;
+        var session = new DayAnnotationSession(date, day.Batches, async (batch, token) =>
+        {
+            if (!Current()) throw new OperationCanceledException("连接已切换");
+            var loaded = await workflow.LoadAsync(navigation, batch.Path, fromNg: true, token, fresh: true);
+            if (!Current()) throw new OperationCanceledException("连接已切换");
+            return loaded;
+        });
+        dayAnnotationSession = session;
+        session.BatchCompleted += batch => UpdateBatch(batch.Path, true);
+        bool opened = false;
+        try
+        {
+            using (ct.Register(() => Dispatcher.Invoke(() => session.Stop("连续标注准备已取消"))))
+                await session.AdvanceAsync();
+            if (!Current() || session.IsStopped) return;
+            if (session.CurrentData is not { } data)
+            {
+                if (session.Error.Length > 0) throw new IOException(session.Message + "：" + session.Error);
+                SetStatus(session.Message, "SuccessBrush");
+                return;
+            }
+            var window = new ImageViewer(endpoint, data.Images, data.Images[0].Path, data.Context);
+            async Task Advance()
+            {
+                if (await session.AdvanceAsync() && Current() && session.CurrentData is { } next)
+                    await window.SwitchAnnotationBatchAsync(next);
+                else if (Current() && session.IsFinished && !session.IsStopped && window.IsVisible)
+                {
+                    string summary = $"{session.Equipment} · {session.Date:yyyy.MM.dd}：{session.Message}";
+                    bool complete = session.Remaining == 0;
+                    var owner = window.Owner;
+                    window.Close();
+                    if (!window.IsVisible)
+                    {
+                        SetStatus(summary, complete ? "SuccessBrush" : "WarningBrush");
+                        Toast.Show(owner, summary, complete ? ToastKind.Success : ToastKind.Warning, 4200);
+                    }
+                }
+            }
+            window.EnableContinuousAnnotation(session, Advance, async write =>
+            {
+                if (!Current() || session.IsStopped) return;
+                if (write.Kind == AnnotationWriteKind.Submit && write.Saved is { } saved)
+                {
+                    ApplyWriteToListing(workflow, workflow.RecordSubmission(write.Folder, saved));
+                    session.MarkSubmitted(saved);
+                    await Advance();
+                }
+                else
+                {
+                    if (write.Saved is { } edited) ApplyWriteToListing(workflow, workflow.RecordSubmission(write.Folder, edited));
+                    var refreshed = await workflow.LoadAsync(navigation, write.Folder, fromNg: true, fresh: true);
+                    if (!Current() || session.IsStopped) return;
+                    if (refreshed.Context.HistoryReadError is { } error) throw new IOException(error);
+                    session.RefreshCurrent(refreshed);
+                    UpdateBatch(write.Folder, refreshed.HistoryCount > 0);
+                    await window.SwitchAnnotationBatchAsync(refreshed);
+                }
+            });
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(dayAnnotationSession, session)) dayAnnotationSession = null;
+            };
+            viewers.ShowAnnotation(window, Window.GetWindow(this), () => IsLoaded, _ => Task.CompletedTask);
+            opened = true;
+        }
+        finally
+        {
+            if (!opened)
+            {
+                session.Dispose();
+                if (ReferenceEquals(dayAnnotationSession, session)) dayAnnotationSession = null;
+            }
+        }
+        void UpdateBatch(string folder, bool annotated)
+        {
+            if (!CurrentOverview()) return;
+            ngProgress.InvalidateQueryResponse();
+            ngProgress.SetBatchAnnotated(folder, annotated);
+            NgOverviewPanel.Render(keepScroll: true);
+            ngProgress.QueueReconcile(token => CurrentOverview()
+                ? RefreshNgOverviewAsync(token, background: true) : Task.CompletedTask);
+        }
     }
 
     private async Task ApplyAnnotationOutcomeAsync(ImageViewer window, BrowserAnnotationWorkflow workflow, string folder,

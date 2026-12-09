@@ -61,10 +61,21 @@ internal static partial class RemoteWindowChecks
             Prepare(viewer); viewer.Show();
             await WaitAsync(() => FindButtonByContent(viewer, "撤销标注") is { IsVisible: true } && FindImage(viewer)?.Source is not null);
             CheckStatusColor(FindDescendant<ServerAnnotationPanel>(viewer)!, "已标注 1 次", "SuccessBrush");
+            await viewer.MoveAsync(1);
+            panel = FindDescendant<ServerAnnotationPanel>(viewer)!;
+            CheckStatusColor(panel, "本批已标注，当前图片未标注", "SuccessBrush");
+            if (panel.Model.IsEditing || FindButtonByContent(viewer, "提交标注") is not { IsVisible: true }
+                || FindButton(viewer, "本批已标注，当前图片未标注") is not { IsEnabled: false })
+                throw new Exception("批次绿色状态不能把未标注图片当成修改或显示其他图片的历史");
+            await viewer.MoveAsync(-1);
             FindButtonByContent(viewer, "撤销标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !viewer.IsVisible);
             if ((await endpoint.GetAnnotationHistoryAsync(folder)).Length != 0 || viewer.AnnotationSubmitted)
                 throw new Exception("服务端共用标注组件撤销失败");
+            viewer = new ServerImageViewer(endpoint, images, images[0].Path, new ServerAnnotationContext(folder, folder, []));
+            Prepare(viewer); viewer.Show();
+            await WaitAsync(() => FindImage(viewer)?.Source is not null);
+            CheckStatusColor(FindDescendant<ServerAnnotationPanel>(viewer)!, "未标注", "WarningBrush");
             Console.WriteLine("通过：服务端共用标注表单、绑定输入、远程提交后关闭和撤销全部记录");
         }
         finally
@@ -75,8 +86,9 @@ internal static partial class RemoteWindowChecks
 
     private static void CheckStatusColor(ServerAnnotationPanel panel, string text, string brushKey)
     {
-        var status = FindTextBlock(panel, text);
-        if (status is not { IsVisible: true } || !Equals(status.Foreground, panel.FindResource(brushKey)))
+        var button = FindButton(panel, text) ?? FindButton(panel, text + "，查看标注历史");
+        var status = button is null ? null : FindDescendant<System.Windows.Shapes.Path>(button);
+        if (status is not { IsVisible: true } || !Equals(status.Stroke, panel.FindResource(brushKey)))
             throw new Exception($"标注状态颜色不正确：{text}");
     }
 }

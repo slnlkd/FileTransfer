@@ -21,6 +21,11 @@
                 <ResourceDictionary Source="Controls/EditableToolbarComboBox.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <Style x:Key="ConnectToolbarButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}" />
+            <Style x:Key="WindowActionButton" TargetType="Button" BasedOn="{StaticResource RoundIconButton}">
+                <Setter Property="Width" Value="{StaticResource ToolbarControlHeight}" />
+                <Setter Property="Height" Value="{StaticResource ToolbarControlHeight}" />
+                <Setter Property="Margin" Value="0,0,2,0" />
+            </Style>
             <Style x:Key="ConnectPrimaryButton" TargetType="Button" BasedOn="{StaticResource ConnectToolbarButton}">
                 <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
@@ -90,24 +95,24 @@
                     </Button>
                     <Button Margin="0,0,2,0"
                             Click="AnnotationReport_Click"
-                            Style="{StaticResource RoundIconButton}"
+                            Style="{StaticResource WindowActionButton}"
                             AutomationProperties.Name="标注报表"
                             ToolTip="标注报表">
-                        <Path Data="M3,2 H13 V14 H3 Z M3,6 H13 M3,10 H13 M7,6 V14" Style="{StaticResource SmallIconGlyph}" />
+                        <Path Data="M3,2 H13 V14 H3 Z M3,6 H13 M3,10 H13 M7,6 V14" Style="{StaticResource IconGlyph}" />
                     </Button>
                     <Button x:Name="ThemeButton"
                             Margin="0,0,2,0"
                             Click="Theme_Click"
-                            Style="{StaticResource RoundIconButton}"
+                            Style="{StaticResource WindowActionButton}"
                             AutomationProperties.Name="切换日间或夜间模式"
                             ToolTip="切换到夜间模式">
-                        <Path x:Name="ThemeIcon" Data="{StaticResource IconMoonGeometry}" Style="{StaticResource SmallIconGlyph}" />
+                        <Path x:Name="ThemeIcon" Data="{StaticResource IconMoonGeometry}" Style="{StaticResource IconGlyph}" />
                     </Button>
                     <Button Click="Logs_Click"
-                            Style="{StaticResource RoundIconButton}"
+                            Style="{StaticResource WindowActionButton}"
                             AutomationProperties.Name="查看日志"
                             ToolTip="查看日志">
-                        <Path Data="{StaticResource IconLogsGeometry}" Style="{StaticResource SmallIconGlyph}" />
+                        <Path Data="{StaticResource IconLogsGeometry}" Style="{StaticResource IconGlyph}" />
                     </Button>
                 </StackPanel>
             </Grid>

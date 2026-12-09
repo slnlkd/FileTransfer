@@ -35,6 +35,7 @@ public sealed class AnnotationContext
     public DateTime? BatchDate { get; }
     public string BatchNumber { get; }
     public string BatchSummary { get; }
+    public bool HasAnnotations => byImage.Count > 0;
     public string? HistoryReadError { get; init; }
     public RemoteAnnotationTarget? Target { get; init; }
     internal long? OpenStartedAt { get; init; }

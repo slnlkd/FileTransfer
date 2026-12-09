@@ -38,7 +38,7 @@ internal static class NgProgressStateChecks
         int calls = 0;
         await state.QueryAsync("2026-11-31", "2026-11-20", (_, _, _, _) => { calls++; return Task.FromResult(days); });
         Check(calls == 0 && state.Message.Contains("有效日期"), "无效日期不应查询服务端");
-        Check(NgProgress.GetDatePreset(6, new(2026, 11, 26)).Start == new DateTime(2026, 11, 20), "近七天必须包含今天");
+        Check(NgProgress.GetDatePreset(6, new(2026, 11, 26)) == (new DateTime(2026, 11, 19), new DateTime(2026, 11, 25)), "近七天应截至昨天，不包含作业中的当天");
         var gate = new TaskCompletionSource<RemoteNgDay[]>();
         var old = state.QueryAsync("2026-11-19", "2026-11-20", (_, _, _, _) => gate.Task);
         state.SetPath("A602");

@@ -19,7 +19,8 @@ public sealed class AnnotationPanel : UserControl, IDisposable
     private WrapPanel? remarkTags;
     private ScrollViewer? remarkScroll;
     private Button? categoryPicker, planPicker, submitButton, revokeButton, annotationHistoryButton;
-    private TextBlock? categoryLabel, planLabel, annotationStatus, annotationImageName, annotationError, annotationHint;
+    private TextBlock? categoryLabel, planLabel, annotationImageName, annotationError, annotationHint;
+    private System.Windows.Shapes.Path? annotationStatus;
     private TextBlock? annotationContext, annotationPosition;
     private TextBox? remarkFilter;
     private Grid? remarkFilterHost;
@@ -60,9 +61,11 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         if (pickerPopup is not null) pickerPopup.IsOpen = false;
         annotationImageName!.ToolTip = image.Name;
         annotationImageDate.Text = FormattableString.Invariant($"{image.CreatedLocal:yyyy-MM-dd HH:mm:ss}");
+        annotationImageDate.ToolTip = annotationImageDate.Text;
         if (annotationPosition is not null)
         {
-            annotationPosition.Text = total > 0 ? $"第 {position} / {total} 张" : "";
+            annotationPosition.Text = total > 0 ? $"{position} / {total}" : "";
+            annotationPosition.ToolTip = total > 0 ? $"第 {position} / {total} 张" : null;
             annotationPosition.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         model.SelectImage(image.Name);
@@ -233,10 +236,12 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         remarkHeader.Children.Add(addRemark);
         stack.Children.Add(remarkHeader);
         remarkTags = new WrapPanel();
-        // 固定九行高度，增加可见标签数量，更多标签仍在区域内滚动。
+        const double remarkTagRowHeight = 32;
+        const double remarkTagMaxHeight = 9 * remarkTagRowHeight;
+        // 空间充足时显示九行；布局完成后按表单剩余高度收缩，优先保留下方输入框。
         remarkScroll = new ScrollViewer
         {
-            Content = remarkTags, Height = 288, Visibility = Visibility.Collapsed,
+            Content = remarkTags, Height = remarkTagMaxHeight, Visibility = Visibility.Collapsed,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
@@ -316,6 +321,24 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        void FitRemarkTags()
+        {
+            if (disposed || remarkScroll.Visibility != Visibility.Visible || scroll.ViewportHeight <= 0) return;
+            // DesiredSize 包括表单边距及各字段实际高度，ViewportHeight 已扣除底部操作区。
+            double fieldsHeight = stack.DesiredSize.Height - remarkScroll.DesiredSize.Height;
+            double available = Math.Max(remarkTagRowHeight, scroll.ViewportHeight - fieldsHeight);
+            double height = Math.Min(remarkTagMaxHeight, Math.Floor(available / remarkTagRowHeight) * remarkTagRowHeight);
+            if (Math.Abs(remarkScroll.Height - height) > 0.5) remarkScroll.Height = height;
+        }
+        scroll.SizeChanged += (_, _) => FitRemarkTags();
+        scroll.ScrollChanged += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, scroll)
+                && (e.ViewportHeightChange != 0 || e.ExtentHeightChange != 0)) FitRemarkTags();
+        };
+        remarkScroll.IsVisibleChanged += (_, _) => FitRemarkTags();
+        foreach (var field in stack.Children.OfType<FrameworkElement>().Where(field => field != remarkScroll))
+            field.SizeChanged += (_, _) => FitRemarkTags();
         var footer = new Border
         {
             BorderBrush = line,
@@ -332,22 +355,17 @@ public sealed class AnnotationPanel : UserControl, IDisposable
 
     private Border BuildAnnotationStatusCard(Brush line)
     {
-        var title = new TextBlock { Text = "异常标注", FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        title.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
         annotationPosition = new TextBlock
         {
             Text = "", FontSize = 11, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(10, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
         };
         annotationPosition.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
         System.Windows.Automation.AutomationProperties.SetName(annotationPosition, "图片位置");
-        var titleRow = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(annotationPosition, Dock.Right);
-        titleRow.Children.Add(annotationPosition);
-        titleRow.Children.Add(title);
         annotationContext = new TextBlock
         {
-            Text = model.BatchSummary, FontSize = 11, FontWeight = FontWeights.SemiBold,
+            Text = model.BatchSummary.Replace(" · 批次 ", " · ", StringComparison.Ordinal), FontSize = 11, FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
             ToolTip = model.BatchSummary,
             Visibility = model.BatchSummary.Length > 0 ? Visibility.Visible : Visibility.Collapsed
@@ -355,7 +373,8 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         annotationContext.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
         System.Windows.Automation.AutomationProperties.SetName(annotationContext, "批次信息");
 
-        annotationStatus = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
+        annotationStatus = new System.Windows.Shapes.Path { Style = ThemeStyle("IconGlyph"),
+            Width = 14, Height = 14, Stretch = Stretch.Uniform };
         annotationHistoryButton = new Button
         {
             Style = ThemeStyle("AnnotationHistoryButton"),
@@ -381,6 +400,15 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         });
         annotationHistoryButton.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { annotationStatus, chevron } };
         annotationHistoryButton.Click += (_, _) => ToggleAnnotationHistory();
+        var contextRow = new Grid();
+        contextRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        contextRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        annotationContext.VerticalAlignment = VerticalAlignment.Center;
+        annotationHistoryButton.VerticalAlignment = VerticalAlignment.Center;
+        annotationHistoryButton.Margin = new Thickness(8, 0, 0, 0);
+        contextRow.Children.Add(annotationContext);
+        Grid.SetColumn(annotationHistoryButton, 1);
+        contextRow.Children.Add(annotationHistoryButton);
 
         annotationImageName = new TextBlock
         {
@@ -390,6 +418,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             Margin = new Thickness(0, 4, 0, 0)
         };
         annotationImageDate.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        annotationImageDate.TextTrimming = TextTrimming.CharacterEllipsis;
         annotationHistory = new StackPanel
         {
             Margin = new Thickness(0, 6, 0, 0),
@@ -401,13 +430,12 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         metaRow.Children.Add(annotationImageDate);
-        annotationHistoryButton.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(annotationHistoryButton, 1);
-        metaRow.Children.Add(annotationHistoryButton);
+        Grid.SetColumn(annotationPosition, 1);
+        metaRow.Children.Add(annotationPosition);
 
         var card = new Border
         {
-            Child = new StackPanel { Children = { titleRow, annotationContext, annotationImageName, metaRow, annotationHistory } },
+            Child = new StackPanel { Children = { contextRow, annotationImageName, metaRow, annotationHistory } },
             Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 7, 10, 7),
             CornerRadius = new CornerRadius(6), BorderBrush = line, BorderThickness = new Thickness(1)
         };
@@ -810,24 +838,28 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         var history = model.History;
         var latest = history.FirstOrDefault();
         bool annotated = latest is not null;
+        bool batchAnnotated = model.BatchHasAnnotations;
         annotationImageName!.Text = imageName;
         string? historyError = model.HistoryReadError;
-        annotationStatus!.Text = model.PendingWrite switch
+        string statusText = model.PendingWrite switch
         {
             AnnotationWriteKind.Submit when model.IsWriting => "正在提交…",
             AnnotationWriteKind.Edit when model.IsWriting => "正在保存修改…",
             AnnotationWriteKind.Revoke when model.IsWriting => "正在撤销…",
             _ when historyError is not null => "状态未知",
-            _ => annotated ? $"已标注 {history.Count} 次" : "未标注"
+            _ => annotated ? $"已标注 {history.Count} 次" : batchAnnotated ? "本批已标注，当前图片未标注" : "未标注"
         };
-        annotationStatus.SetResourceReference(TextBlock.ForegroundProperty,
-            model.IsWriting ? "AccentBrush" : annotated ? "SuccessBrush" : "WarningBrush");
+        annotationStatus!.Data = (Geometry)FindResource(model.IsWriting ? "IconRetryAnnotationGeometry"
+            : historyError is not null ? "IconAnnotationUnknownGeometry"
+            : batchAnnotated ? "IconAnnotationDoneGeometry" : "IconAnnotationPendingGeometry");
+        annotationStatus.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,
+            model.IsWriting ? "AccentBrush" : historyError is not null ? "DangerBrush" : batchAnnotated ? "SuccessBrush" : "WarningBrush");
         annotationHistoryButton!.IsEnabled = annotated;
-        annotationHistoryButton.ToolTip = historyError
-            ?? (latest is null ? null : $"最近一次 · {latest.CategoryName} / {latest.PlanName}\n点击查看标注历史");
-        ToolTipService.SetShowOnDisabled(annotationHistoryButton, historyError is not null);
+        annotationHistoryButton.ToolTip = historyError is not null ? statusText + "\n" + historyError
+            : latest is null ? statusText : $"{statusText}\n最近一次 · {latest.CategoryName} / {latest.PlanName}\n点击查看标注历史";
+        ToolTipService.SetShowOnDisabled(annotationHistoryButton, true);
         System.Windows.Automation.AutomationProperties.SetName(annotationHistoryButton,
-            annotated ? $"{annotationStatus.Text}，查看标注历史" : annotationStatus.Text);
+            annotated ? $"{statusText}，查看标注历史" : statusText);
         annotationHistory!.Visibility = Visibility.Collapsed;
         annotationHistory.Children.Clear();
         annotationHistoryChevron!.Angle = 0;

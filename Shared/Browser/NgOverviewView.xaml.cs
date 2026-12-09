@@ -22,6 +22,7 @@ public partial class NgOverviewView : UserControl
     public event EventHandler? ReturnRequested;
     public event EventHandler<NgBatchRequestEventArgs>? BatchOpenRequested;
     public event EventHandler<NgBatchRequestEventArgs>? BatchCopyRequested;
+    public event EventHandler<NgDayRequestEventArgs>? DayAnnotationRequested;
 
     public NgOverviewView()
     {
@@ -34,8 +35,9 @@ public partial class NgOverviewView : UserControl
 
     public void EnsureDefaultDates(DateTime today)
     {
-        if (EndText.Length == 0) NgEndDate.Text = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        if (StartText.Length == 0) NgStartDate.Text = today.AddDays(-6).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var range = NgProgressViewModel.GetDatePreset(6, today);
+        if (EndText.Length == 0) NgEndDate.Text = range.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (StartText.Length == 0) NgStartDate.Text = range.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     public void ResetResult(string message)
@@ -53,6 +55,10 @@ public partial class NgOverviewView : UserControl
         NgAllCount.Text = Model.HasResult ? $" {Model.Total}" : "";
         NgPendingCount.Text = Model.HasResult ? $" {Model.Pending}" : "";
         NgDoneCount.Text = Model.HasResult ? $" {Model.Annotated}" : "";
+        NgStatisticsPanel.Visibility = Model.HasResult ? Visibility.Visible : Visibility.Collapsed;
+        NgStatisticsPanel.ToolTip = $"{Model.StatisticsLabel}，全机台统计：绿色为已标注，琥珀色为未标注。工具栏及下方批次列表为当前机台。";
+        NgEquipmentStatistics.ItemsSource = Model.Statistics;
+        NgStatisticsStatus.Text = Model.StatisticsStatus;
         NgOverviewMessage.Text = Model.Message;
         NgOverviewMessage.Visibility = Model.Message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (!keepScroll) NgOverviewScroll.ScrollToTop();
@@ -95,14 +101,21 @@ public partial class NgOverviewView : UserControl
         if (IsEnabled) QueryRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    private void NgOverviewToday_Click(object sender, RoutedEventArgs e) => QueryPreset(0);
-    private void NgOverviewLastWeek_Click(object sender, RoutedEventArgs e) => QueryPreset(6);
-    private void QueryPreset(int daysBack)
+    private void NgOverviewToday_Click(object sender, RoutedEventArgs e)
+    {
+        var today = DateTime.Today;
+        QueryRange(today, today);
+    }
+    private void NgOverviewLastWeek_Click(object sender, RoutedEventArgs e)
+    {
+        var range = NgProgressViewModel.GetDatePreset(6, DateTime.Today);
+        QueryRange(range.Start, range.End);
+    }
+    private void QueryRange(DateTime start, DateTime end)
     {
         if (!IsEnabled) return;
-        var range = NgProgressViewModel.GetDatePreset(daysBack, DateTime.Today);
-        NgStartDate.Text = range.Start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        NgEndDate.Text = range.End.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        NgStartDate.Text = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        NgEndDate.Text = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         QueryRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -124,8 +137,9 @@ public partial class NgOverviewView : UserControl
         bool validStart = NgProgressViewModel.TryDate(StartText, out var start);
         bool validEnd = NgProgressViewModel.TryDate(EndText, out var end);
         var today = DateTime.Today;
+        var range = NgProgressViewModel.GetDatePreset(6, today);
         System.Windows.Controls.Primitives.Selector.SetIsSelected(NgTodayButton, validStart && validEnd && start == today && end == today);
-        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgLastWeekButton, validStart && validEnd && start == today.AddDays(-6) && end == today);
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgLastWeekButton, validStart && validEnd && start == range.Start && end == range.End);
         if (NgOverviewDays is not null && Visibility == Visibility.Visible) ResetResult("日期已更改，请点击查询");
     }
 
@@ -133,6 +147,13 @@ public partial class NgOverviewView : UserControl
     {
         if (IsEnabled && sender is FrameworkElement { DataContext: RemoteNgBatch batch })
             BatchOpenRequested?.Invoke(this, new(batch, SessionVersion));
+    }
+
+    private void ContinuousDay_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (IsEnabled && sender is FrameworkElement { DataContext: NgDayRow { CanStartContinuous: true } day })
+            DayAnnotationRequested?.Invoke(this, new(day.Date, SessionVersion));
     }
 
     private void NgBatch_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -167,5 +188,11 @@ public partial class NgOverviewView : UserControl
 public sealed class NgBatchRequestEventArgs(RemoteNgBatch batch, int sessionVersion) : EventArgs
 {
     public RemoteNgBatch Batch { get; } = batch;
+    public int SessionVersion { get; } = sessionVersion;
+}
+
+public sealed class NgDayRequestEventArgs(DateTime date, int sessionVersion) : EventArgs
+{
+    public DateTime Date { get; } = date.Date;
     public int SessionVersion { get; } = sessionVersion;
 }

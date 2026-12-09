@@ -24,7 +24,7 @@ namespace RemoteFiles.Desktop;
 public sealed class ImageViewer : Window
 {
     private readonly RemoteFileClient client;
-    private readonly RemoteEntry[] images;
+    private RemoteEntry[] images;
     private readonly Image image = new() { Stretch = Stretch.Fill, RenderTransformOrigin = new Point(0, 0) };
     private readonly ScaleTransform scale = new(1, 1);
     private readonly TranslateTransform translate = new();
@@ -73,9 +73,25 @@ public sealed class ImageViewer : Window
         FontWeight = FontWeights.SemiBold,
         TextTrimming = TextTrimming.CharacterEllipsis
     };
-    private readonly AnnotationContext? annotation;
+    private TextBlock? annotationPathLabel;
+    private AnnotationContext? annotation;
     private ListBox? annotationList;
     private AnnotationPanel? annotationPanel;
+    private Grid? annotationColumns, annotationWorkspace;
+    private readonly StackPanel titleButtons;
+    private readonly Grid statusGrid;
+    private TextBlock? continuousMessage;
+    private ProgressBar? continuousLoadingIndicator;
+    private DayAnnotationSession? continuousSession;
+    private ContinuousAnnotationBar? continuousBar;
+    private Func<AnnotationBatchWrite, Task>? writeContinuous;
+    private Func<Task>? retryContinuousAction;
+    private string? continuousOperator;
+    private bool batchTransitioning, continuousImageLoading;
+    private string continuousError = "";
+    private bool ContinuousBlocked => continuousSession is { } session && (batchTransitioning || continuousImageLoading
+        || continuousError.Length > 0 || session.IsLoading || session.IsFinished || session.IsStopped
+        || session.Error.Length > 0 || session.CurrentBatch?.Path != annotation?.FolderPath);
     private bool annotationDirty => annotationPanel?.Model.IsDirty == true;
     private bool annotationWriting => annotationPanel?.Model.IsWriting == true;
     private bool imageActionBusy;
@@ -95,7 +111,7 @@ public sealed class ImageViewer : Window
     private readonly ImageLoadingService imageLoader;
     private readonly ObservableCollection<ImageThumbItem> thumbs = [];
     private readonly ListBox thumbList = new();
-    private readonly ImageThumbnailService thumbService;
+    private ImageThumbnailService thumbService;
     private readonly System.Windows.Threading.DispatcherTimer thumbScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(15) };
     private ScrollViewer? thumbScrollViewer;
     private double thumbScrollFrom, thumbScrollTo;
@@ -105,7 +121,7 @@ public sealed class ImageViewer : Window
     private bool syncingAnnotation;
     private CancellationTokenSource? loadCancel;
     private int loadVersion;
-    private readonly ImageNavigationState navigation;
+    private ImageNavigationState navigation;
     private int index => navigation.CurrentIndex;
     private readonly ImageZoomState zoomState = new();
     private double zoom { get => zoomState.Zoom; set => zoomState.SetZoom(value, zoomState.FitMode); }
@@ -179,7 +195,7 @@ public sealed class ImageViewer : Window
         var panel = new DockPanel();
 
         // 等宽的左右区域让文件名始终以整个窗口为中心。
-        var titleButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        titleButtons = new StackPanel { Orientation = Orientation.Horizontal };
         var minimize = ImageViewerChrome.CreateTitleButton(this, "IconMinimizeGeometry", "最小化");
         var maximize = ImageViewerChrome.CreateTitleButton(this, "IconMaximizeGeometry", "最大化 / 还原");
         var close = ImageViewerChrome.CreateTitleButton(this, "IconCloseGeometry", "关闭", "ViewerCloseButton");
@@ -207,7 +223,7 @@ public sealed class ImageViewer : Window
         titleGrid.Children.Add(titleText);
         if (annotation is not null)
         {
-            var pathLabel = new TextBlock
+            var pathLabel = annotationPathLabel = new TextBlock
             {
                 Text = annotation.DisplayPath,
                 Foreground = muted,
@@ -219,6 +235,7 @@ public sealed class ImageViewer : Window
             titleGrid.Children.Add(pathLabel);
         }
         titleButtons.HorizontalAlignment = HorizontalAlignment.Right;
+        titleButtons.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(titleButtons, 2);
         titleGrid.Children.Add(titleButtons);
         titleBar = new Border
@@ -243,7 +260,8 @@ public sealed class ImageViewer : Window
         stage.Children.Add(stageMessage);
         stage.Children.Add(previousArrow);
         stage.Children.Add(nextArrow);
-        stage.ContextMenu = ImageViewerChrome.BuildContextMenu(this, () => images[index], () => image.Source is not null && !imageActionBusy, CopyImageAsync);
+        stage.ContextMenu = ImageViewerChrome.BuildContextMenu(this, () => this.images[index],
+            () => image.Source is not null && !imageActionBusy && !ContinuousBlocked, CopyImageAsync);
         stage.PreviewMouseRightButtonDown += (_, _) => { if (annotation is not null) stage.Focus(); };
         canvas.SizeChanged += (_, _) => { if (fitMode) FitToWindow(); else UpdateCursor(); };
         stage.MouseMove += Stage_MouseMove;
@@ -365,7 +383,7 @@ public sealed class ImageViewer : Window
             right.Children.Add(element);
         }
 
-        var statusGrid = new Grid();
+        statusGrid = new Grid();
         statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         statusGrid.Children.Add(left);
@@ -408,28 +426,13 @@ public sealed class ImageViewer : Window
             var shell = new DockPanel();
             shell.Children.Add(titleBar);
             shell.Children.Add(statusBar);
-            var columns = new Grid { Margin = new Thickness(12, 4, 12, 0) };
+            var columns = annotationColumns = new Grid { Margin = new Thickness(12, 4, 12, 0) };
             var listColumn = new ColumnDefinition { Width = new GridLength(244) };
             columns.ColumnDefinitions.Add(listColumn);
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 260 });
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320), MinWidth = 260, MaxWidth = 420 });
             var panelLine = ThemeBrush("HairlineBrush", Color.FromRgb(0x2C, 0x31, 0x37));
-            var sidebar = new ImageAnnotationSidebar(this, thumbs, surface, panelLine, muted, listColumn);
-            annotationList = sidebar.List;
-            annotationList.SelectionChanged += async (_, _) =>
-            {
-                if (syncingAnnotation || annotationList.SelectedItem is not ImageThumbItem item) return;
-                await MoveToAsync(item.Index);
-                annotationList.ScrollIntoView(item);
-            };
-            annotationList.ItemContainerGenerator.StatusChanged += (_, _) =>
-            {
-                if (annotationList.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated) LoadAnnotationThumbs();
-            };
-            annotationList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => LoadAnnotationThumbs()));
-            sidebar.OnlyAnnotatedChanged += async (_, _) => await ApplyAnnotationFilterAsync(sidebar);
-            columns.Children.Add(sidebar.View);
             panel.Margin = new Thickness(8, 0, 0, 0);
             Grid.SetColumn(panel, 1);
             columns.Children.Add(panel);
@@ -446,28 +449,20 @@ public sealed class ImageViewer : Window
             System.Windows.Automation.AutomationProperties.SetName(splitter, "调整标注面板宽度");
             Grid.SetColumn(splitter, 2);
             columns.Children.Add(splitter);
-            annotationPanel = new AnnotationPanel(new AnnotationViewModel(new RemoteAnnotationClient(client, annotation.Target?.ResultId,
-                annotation.DictionaryCache), annotation,
-                AnnotationOperatorSettings.Load(), AnnotationOperatorSettings.Save), Resources);
-            annotationPanel.WriteSucceeded += kind =>
-            {
-                if (lifetime.IsCancellationRequested) return;
-                AnnotationOutcome = kind;
-                SavedAnnotation = annotationPanel.Model.SavedAnnotation;
-                var owner = Owner;
-                Close();
-                string message = kind switch
-                {
-                    AnnotationWriteKind.Edit => "标注已修改",
-                    AnnotationWriteKind.Revoke => "该图片的标注已撤销",
-                    _ => "标注已提交"
-                };
-                Toast.Show(owner, message, ToastKind.Success);
-            };
-            var annotationSide = annotationPanel;
-            Grid.SetColumn(annotationSide, 3);
-            columns.Children.Add(annotationSide);
-            shell.Children.Add(columns);
+            BuildAnnotationBatchViews(columns);
+            annotationWorkspace = new Grid();
+            continuousMessage = new TextBlock { FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxWidth = 520,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center, Margin = new Thickness(24), Visibility = Visibility.Collapsed };
+            continuousMessage.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
+            annotationWorkspace.Children.Add(columns);
+            annotationWorkspace.Children.Add(continuousMessage);
+            continuousLoadingIndicator = new ProgressBar { Width = 100, Height = 3, IsIndeterminate = true,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed };
+            continuousLoadingIndicator.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
+            annotationWorkspace.Children.Add(continuousLoadingIndicator);
+            shell.Children.Add(annotationWorkspace);
             Content = shell;
             // 标注模式下左栏已经承担了切换图片的职责，底部胶片条和它的分隔线一起隐藏。
             thumbToggle.Visibility = Visibility.Collapsed;
@@ -498,6 +493,8 @@ public sealed class ImageViewer : Window
             FitToWindow();
             if (!lifetime.IsCancellationRequested)
                 await Task.WhenAll(ShowCurrentAsync(), LoadAnnotationDictionaryAsync());
+            batchTransitioning = false;
+            RefreshContinuousChrome();
         };
         previousArrow.Click += async (_, _) => await MoveAsync(-1);
         nextArrow.Click += async (_, _) => await MoveAsync(1);
@@ -514,7 +511,7 @@ public sealed class ImageViewer : Window
                 && (annotation is null || stage.IsKeyboardFocusWithin || annotationList?.IsKeyboardFocusWithin == true))
             {
                 e.Handled = true;
-                await CopyImageAsync(images[index]);
+                await CopyImageAsync(this.images[index]);
             }
             else if (e.Key == Key.Escape && fullscreen) { e.Handled = true; ToggleFullscreen(); }
             else if (e.Key == Key.F11) { e.Handled = true; ToggleFullscreen(); }
@@ -522,13 +519,179 @@ public sealed class ImageViewer : Window
             else if (ctrl && e.Key is Key.OemMinus or Key.Subtract) { e.Handled = true; ZoomAtCenter(zoom / 1.15); }
         };
         Closing += (_, e) => { e.Cancel = annotationWriting || !ConfirmDiscard("关闭窗口"); };
-        Closed += (_, _) => { lifetime.Cancel(); loadCancel?.Cancel(); imageLoader.Dispose(); thumbService.Dispose(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
+        Closed += (_, _) => { if (continuousSession is { } session) { session.PropertyChanged -= ContinuousSessionChanged; session.Dispose(); } lifetime.Cancel(); loadCancel?.Cancel(); imageLoader.Dispose(); thumbService.Dispose(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
         UpdateZoomUi();
+    }
+
+    public void EnableContinuousAnnotation(DayAnnotationSession session, Func<Task> advance, Func<AnnotationBatchWrite, Task> written)
+    {
+        if (annotationColumns is null) throw new InvalidOperationException("需要标注窗口");
+        continuousSession = session; writeContinuous = written;
+        batchTransitioning = true;
+        continuousBar = new ContinuousAnnotationBar(this);
+        continuousBar.SkipRequested += async () =>
+        {
+            if (annotationWriting || ContinuousBlocked || !ConfirmDiscard("跳过本批")) return;
+            if (session.CurrentPending && !session.SkipCurrent()) return;
+            await RunContinuousActionAsync(advance);
+        };
+        continuousBar.RetryRequested += async () =>
+        {
+            if (retryContinuousAction is { } retry) await RunContinuousActionAsync(retry);
+            else if (continuousError.Length > 0 && session.CurrentData is { } data) await SwitchAnnotationBatchAsync(data);
+            else await RunContinuousActionAsync(advance);
+        };
+        continuousBar.EndRequested += Close;
+        // 两种模式共用标题、表单和 40 DIP 状态栏，不再添加额外顶栏。
+        titleButtons.Children.Insert(0, continuousBar.ActionsView);
+        if (titleBar.Child is Grid titleGrid)
+        {
+            // 右侧按工具实际宽度布局；剩余空间分给目录和文件名，避免小窗口中互相遮挡。
+            titleGrid.ColumnDefinitions[0].MinWidth = 0;
+            titleGrid.ColumnDefinitions[2].Width = GridLength.Auto;
+        }
+        var zoomControls = statusGrid.Children.Cast<UIElement>().Single(child => Grid.GetColumn(child) == 1);
+        statusGrid.ColumnDefinitions[0].Width = GridLength.Auto;
+        statusGrid.ColumnDefinitions.Insert(1, new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(zoomControls, 2);
+        Grid.SetColumn(continuousBar.StatusView, 1);
+        statusGrid.Children.Add(continuousBar.StatusView);
+        // 连续模式把坐标位置让给批次提示，图片格式、尺寸、大小和缩放入口仍保留。
+        pixelPosition.Visibility = Visibility.Collapsed;
+        session.PropertyChanged += ContinuousSessionChanged;
+        RefreshContinuousChrome();
+    }
+
+    private void ContinuousSessionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (continuousSession?.IsStopped == true)
+        {
+            loadCancel?.Cancel();
+            annotationPanel?.Dispose();
+            thumbService.Dispose();
+        }
+        RefreshContinuousChrome();
+    }
+
+    private void RefreshContinuousChrome()
+    {
+        if (lifetime.IsCancellationRequested || continuousSession is not { } session
+            || continuousBar is null || annotationColumns is null || continuousMessage is null) return;
+        continuousBar.Render(session, batchTransitioning || continuousImageLoading, annotationWriting, continuousError.Length > 0);
+        bool blocked = ContinuousBlocked;
+        annotationColumns.IsEnabled = !blocked;
+        annotationColumns.Visibility = blocked ? Visibility.Hidden : Visibility.Visible;
+        continuousMessage.Text = session.IsStopped || session.IsFinished ? session.Message
+            : continuousError.Length > 0 ? continuousError
+            : session.Error.Length > 0 ? session.Message + "\n" + session.Error : "";
+        continuousMessage.Visibility = blocked && continuousMessage.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (continuousLoadingIndicator is not null)
+            continuousLoadingIndicator.Visibility = blocked && continuousMessage.Text.Length == 0
+                ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task RunContinuousActionAsync(Func<Task> action)
+    {
+        try { continuousError = ""; retryContinuousAction = null; await action(); }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested)
+        {
+            retryContinuousAction = action;
+            continuousError = "标注内容加载失败（已提交内容不受影响）：" + ex.Message;
+            batchTransitioning = false;
+        }
+        catch (Exception) when (lifetime.IsCancellationRequested) { }
+        finally { if (!lifetime.IsCancellationRequested) RefreshContinuousChrome(); }
+    }
+
+    public async Task SwitchAnnotationBatchAsync(AnnotationBatchData data)
+    {
+        if (lifetime.IsCancellationRequested || continuousSession?.IsStopped == true) return;
+        if (annotationColumns is null || data.Images.Length == 0) throw new IOException("批次没有可标注图片");
+        batchTransitioning = true; continuousError = "";
+        RefreshContinuousChrome();
+        try
+        {
+            ++loadVersion; loadCancel?.Cancel();
+            if (annotationPanel is { Model.IsEditing: false }) continuousOperator = annotationPanel.Model.Operator;
+            annotationPanel?.Dispose();
+            thumbService.Dispose(); thumbService = new(client.ReadImageAsync);
+            annotationList = null;
+            foreach (var child in annotationColumns.Children.OfType<UIElement>().Where(child => Grid.GetColumn(child) is 0 or 3).ToArray())
+                annotationColumns.Children.Remove(child);
+            annotation = data.Context;
+            if (annotationPathLabel is not null)
+            {
+                annotationPathLabel.Text = annotation.DisplayPath;
+            }
+            images = data.Images.ToArray(); navigation = new(images);
+            thumbs.Clear();
+            for (int i = 0; i < images.Length; i++)
+                thumbs.Add(new ImageThumbItem(i, images[i], i + 1) { Annotated = annotation.GetImageHistory(images[i].Name).Count > 0 });
+            image.Source = null;
+            BuildAnnotationBatchViews(annotationColumns);
+            await Task.WhenAll(ShowCurrentAsync(), LoadAnnotationDictionaryAsync());
+            if (image.Source is null && !lifetime.IsCancellationRequested) continuousError = "当前批次图片加载失败，请点击重试";
+        }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested) { continuousError = "切换批次失败：" + ex.Message; }
+        catch (Exception) when (lifetime.IsCancellationRequested) { }
+        finally
+        {
+            batchTransitioning = false;
+            RefreshContinuousChrome();
+            if (!ContinuousBlocked) { continuousBar?.Pulse(); stage.Focus(); }
+        }
+    }
+
+    private async void AnnotationWritten(AnnotationWriteKind kind)
+    {
+        if (lifetime.IsCancellationRequested || annotation is null || annotationPanel is null) return;
+        AnnotationOutcome = kind; SavedAnnotation = annotationPanel.Model.SavedAnnotation;
+        if (continuousSession is not null && writeContinuous is not null)
+        {
+            batchTransitioning = true;
+            RefreshContinuousChrome();
+            var write = new AnnotationBatchWrite(annotation.FolderPath, images[index].Name, kind, SavedAnnotation);
+            await RunContinuousActionAsync(() => writeContinuous(write));
+            batchTransitioning = false;
+            RefreshContinuousChrome();
+            return;
+        }
+        var owner = Owner;
+        Close();
+        Toast.Show(owner, kind switch { AnnotationWriteKind.Edit => "标注已修改", AnnotationWriteKind.Revoke => "该图片的标注已撤销", _ => "标注已提交" }, ToastKind.Success);
+    }
+
+    private void BuildAnnotationBatchViews(Grid columns)
+    {
+        var context = annotation ?? throw new InvalidOperationException("需要标注上下文");
+        var sidebar = new ImageAnnotationSidebar(this, thumbs, ThemeBrush("SurfaceBrush", Color.FromRgb(0x24, 0x28, 0x2D)), ThemeBrush("HairlineBrush", Color.FromRgb(0x2C, 0x31, 0x37)), ThemeBrush("MutedBrush", Color.FromRgb(0x9B, 0xA1, 0xA6)), columns.ColumnDefinitions[0]);
+        var list = annotationList = sidebar.List;
+        list.SelectionChanged += async (_, _) =>
+        {
+            if (!ReferenceEquals(annotationList, list) || syncingAnnotation || ContinuousBlocked || list.SelectedItem is not ImageThumbItem item) return;
+            await MoveToAsync(item.Index);
+            list.ScrollIntoView(item);
+        };
+        list.ItemContainerGenerator.StatusChanged += (_, _) =>
+        {
+            if (ReferenceEquals(annotationList, list) && list.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated) LoadAnnotationThumbs();
+        };
+        list.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => { if (ReferenceEquals(annotationList, list)) LoadAnnotationThumbs(); }));
+        sidebar.OnlyAnnotatedChanged += async (_, _) => await ApplyAnnotationFilterAsync(sidebar);
+        columns.Children.Add(sidebar.View);
+        annotationPanel = new AnnotationPanel(new AnnotationViewModel(new RemoteAnnotationClient(client, context.Target?.ResultId,
+            context.DictionaryCache), context,
+            continuousOperator ?? AnnotationOperatorSettings.Load(), AnnotationOperatorSettings.Save), Resources);
+        annotationPanel.WriteSucceeded += AnnotationWritten;
+        annotationPanel.Model.PropertyChanged += (_, _) => RefreshContinuousChrome();
+        var annotationSide = annotationPanel;
+        Grid.SetColumn(annotationSide, 3);
+        columns.Children.Add(annotationSide);
     }
 
     private async Task CopyImageAsync(RemoteEntry entry)
     {
-        if (imageActionBusy || lifetime.IsCancellationRequested) return;
+        if (imageActionBusy || lifetime.IsCancellationRequested || ContinuousBlocked) return;
         imageActionBusy = true;
         Toast.Show(this, "正在准备 " + entry.Name, ToastKind.Info, 1200);
         try
@@ -549,7 +712,7 @@ public sealed class ImageViewer : Window
 
     private async Task ApplyAnnotationFilterAsync(ImageAnnotationSidebar sidebar)
     {
-        if (annotationWriting) { sidebar.RestoreFilter(onlyAnnotated); return; }
+        if (annotationWriting || ContinuousBlocked) { sidebar.RestoreFilter(onlyAnnotated); return; }
         bool enabled = sidebar.OnlyAnnotated;
         var first = enabled && !thumbs[index].Annotated ? thumbs.FirstOrDefault(item => item.Annotated) : null;
         if (first is not null && !ConfirmDiscard("切图")) { sidebar.RestoreFilter(onlyAnnotated); return; }
@@ -897,7 +1060,7 @@ public sealed class ImageViewer : Window
 
     public async Task MoveToAsync(int target)
     {
-        if (annotationWriting) { SyncAnnotationSelection(); SyncThumbSelection(); return; }
+        if (annotationWriting || ContinuousBlocked) { SyncAnnotationSelection(); SyncThumbSelection(); return; }
         if (target < 0 || target >= images.Length) return;
         if (target == index) { SyncThumbSelection(); return; }
         if (!ConfirmDiscard("切图")) { SyncAnnotationSelection(); SyncThumbSelection(); return; }
@@ -1024,6 +1187,12 @@ public sealed class ImageViewer : Window
 
     private async Task ShowCurrentAsync()
     {
+        if (lifetime.IsCancellationRequested || continuousSession?.IsStopped == true) return;
+        if (continuousSession is not null)
+        {
+            continuousImageLoading = true; continuousError = ""; image.Source = null;
+            RefreshContinuousChrome();
+        }
         pixelNumbers.Text = "—, —";
         SyncAnnotationSelection();
         await LoadAnnotationForCurrentAsync();
@@ -1049,7 +1218,7 @@ public sealed class ImageViewer : Window
         try
         {
             var bitmap = await LoadImageAsync(CurrentPath, token);
-            if (version != loadVersion) return;
+            if (version != loadVersion || token.IsCancellationRequested || continuousSession?.IsStopped == true) return;
             bool firstImage = image.Source is null;
             image.Source = bitmap;
             if (firstImage && annotation?.OpenStartedAt is long started)
@@ -1065,6 +1234,7 @@ public sealed class ImageViewer : Window
         catch (OperationCanceledException) when (token.IsCancellationRequested || lifetime.IsCancellationRequested || version != loadVersion) { }
         catch (Exception ex)
         {
+            if (version != loadVersion || token.IsCancellationRequested) return;
             Log.Error(ex, "图片显示失败；路径 {RemotePath}", CurrentPath);
             formatText.Text = "图片读取失败：" + ex.Message;
             dimensionText.Text = "";
@@ -1074,7 +1244,17 @@ public sealed class ImageViewer : Window
         }
         finally
         {
-            if (version == loadVersion) UpdateNavigationArrows();
+            if (version == loadVersion)
+            {
+                if (continuousSession is not null)
+                {
+                    continuousImageLoading = false;
+                    if (image.Source is null && !lifetime.IsCancellationRequested && !continuousSession.IsStopped)
+                        continuousError = "当前批次图片加载失败，请点击重试";
+                    RefreshContinuousChrome();
+                }
+                UpdateNavigationArrows();
+            }
         }
     }
 

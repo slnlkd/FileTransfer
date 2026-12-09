@@ -22,6 +22,7 @@ public sealed class AnnotationViewModel(
     public event Action<AnnotationWriteKind>? WriteSucceeded;
     public string ImageName { get; private set; } = "";
     public string BatchSummary => context.BatchSummary;
+    public bool BatchHasAnnotations => context.HasAnnotations;
     public IReadOnlyList<RemoteAnnotation> History { get; private set; } = [];
     public bool IsEditing => History.Count > 0;
     public string? HistoryReadError => context.HistoryReadError;

@@ -41,6 +41,7 @@ try
         Console.WriteLine($"I/O 性能专项通过，共 {passed} 项检查。");
         return;
     }
+    await NgOverviewStateChecks.RunAsync(Check);
     await BatchIdentityChecks.RunAsync(root, Check);
     await AnnotationDatabaseChecks.RunAsync(root, Check);
     if (args.Contains("--batch-identity-only"))

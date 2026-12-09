@@ -36,8 +36,21 @@ New-Item -ItemType Directory -Force -Path $publish | Out-Null
 
 Write-Host "正在发布 FileTransfer.Client v$Version …"
 $project = Join-Path $root 'RemoteFiles.Client\RemoteFiles.Client.csproj'
-dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false "-p:Version=$Version" -o $publish
-if ($LASTEXITCODE -ne 0) { throw '客户端发布失败' }
+# 自包含发布需要下载运行时包；用户级 NuGet 缓存可能只有读取权限。
+# 使用工作区内的持久缓存，供后续发布复用，不修改全局配置或目录权限。
+$cacheRoot = Join-Path $root 'artifacts\nuget'
+$previousPackages = $env:NUGET_PACKAGES
+$previousHttpCache = $env:NUGET_HTTP_CACHE_PATH
+try {
+    $env:NUGET_PACKAGES = Join-Path $cacheRoot 'packages'
+    $env:NUGET_HTTP_CACHE_PATH = Join-Path $cacheRoot 'http-cache'
+    New-Item -ItemType Directory -Force -Path $env:NUGET_PACKAGES, $env:NUGET_HTTP_CACHE_PATH | Out-Null
+    dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false "-p:Version=$Version" -o $publish
+    if ($LASTEXITCODE -ne 0) { throw '客户端发布失败' }
+} finally {
+    $env:NUGET_PACKAGES = $previousPackages
+    $env:NUGET_HTTP_CACHE_PATH = $previousHttpCache
+}
 $assembly = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $publish 'FileTransfer.Client.dll'))
 if ($assembly.Version.ToString(3) -ne $Version) { throw '客户端程序集与更新清单版本不一致。' }
 

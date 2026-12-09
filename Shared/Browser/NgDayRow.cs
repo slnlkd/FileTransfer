@@ -10,6 +10,7 @@ public sealed class NgDayRow(RemoteNgDay day, RemoteNgBatch[] visibleBatches, bo
     private int Total => day.Batches.Length;
     private int Annotated => day.Batches.Count(batch => batch.Annotated);
     public bool IsComplete => Annotated == Total;
+    public bool CanStartContinuous => !IsComplete;
     public string Progress => $"{Annotated}/{Total}";
     public string ProgressDetails => $"NG {Total} · 已标注 {Annotated} · 未标注 {Total - Annotated}";
     public System.Collections.ObjectModel.ObservableCollection<RemoteNgBatch> VisibleBatches { get; } = new(visibleBatches);
@@ -32,7 +33,7 @@ public sealed class NgDayRow(RemoteNgDay day, RemoteNgBatch[] visibleBatches, bo
         }
         while (VisibleBatches.Count > visible.Length) VisibleBatches.RemoveAt(VisibleBatches.Count - 1);
         if (countsChanged)
-            foreach (string property in new[] { nameof(IsComplete), nameof(Progress), nameof(ProgressDetails) })
+            foreach (string property in new[] { nameof(IsComplete), nameof(CanStartContinuous), nameof(Progress), nameof(ProgressDetails) })
                 PropertyChanged?.Invoke(this, new(property));
     }
 }

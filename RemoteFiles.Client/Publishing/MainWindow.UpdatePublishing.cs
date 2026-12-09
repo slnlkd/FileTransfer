@@ -33,14 +33,14 @@ public partial class MainWindow
         var glyph = new System.Windows.Shapes.Path
         {
             Data = (Geometry)FindResource("PublishUpdateGeometry"),
-            Style = (Style)FindResource("SmallIconGlyph")
+            Style = (Style)FindResource("IconGlyph")
         };
         var button = new Button
         {
             Content = glyph,
             Margin = new Thickness(0, 0, 2, 0),
             ToolTip = "发布更新",
-            Style = (Style)FindResource("RoundIconButton")
+            Style = (Style)FindResource("WindowActionButton")
         };
         AutomationProperties.SetName(button, "发布更新");
         button.Click += (_, _) => PublishUpdate(path, repository);

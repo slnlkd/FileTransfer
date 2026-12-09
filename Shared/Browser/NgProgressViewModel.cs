@@ -22,13 +22,20 @@ public sealed class NgProgressViewModel : IDisposable
     public ObservableCollection<NgDayRow> Rows { get; } = [];
     public bool HasResult { get; private set; }
     public string Message { get; private set; } = "";
+    public RemoteAnnotationStatistics[] Statistics { get; private set; } = [];
+    public string StatisticsLabel { get; private set; } = "";
+    public string StatisticsStatus { get; private set; } = "";
     public int Total => Days.Sum(day => day.Batches.Length);
     public int Annotated => Days.Sum(day => day.Batches.Count(batch => batch.Annotated));
     public int Pending => Total - Annotated;
 
     public static bool TryDate(string text, out DateTime date) => DateTime.TryParseExact(text.Trim(), DateFormats,
         CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
-    public static (DateTime Start, DateTime End) GetDatePreset(int daysBack, DateTime today) => (today.Date.AddDays(-daysBack), today.Date);
+    public static (DateTime Start, DateTime End) GetDatePreset(int daysBack, DateTime today)
+    {
+        var end = today.Date.AddDays(-1);
+        return (end.AddDays(-daysBack), end);
+    }
     public void SetPath(string? path)
     {
         if (Path == path) return;
@@ -45,6 +52,7 @@ public sealed class NgProgressViewModel : IDisposable
     {
         foreach (var row in Rows) expanded[row.Date] = row.IsExpanded;
         HasResult = false; Days = []; Rows.Clear(); Message = message;
+        Statistics = []; StatisticsLabel = ""; StatisticsStatus = "";
     }
     public void SetFilter(NgProgressFilter value)
     {
@@ -119,7 +127,8 @@ public sealed class NgProgressViewModel : IDisposable
 
     public async Task<bool> QueryAsync(string startText, string endText,
         Func<string, DateTime, DateTime, CancellationToken, Task<RemoteNgDay[]>> query,
-        CancellationToken ct = default, Func<bool>? isCurrent = null, bool preserveResultOnFailure = false)
+        CancellationToken ct = default, Func<bool>? isCurrent = null, bool preserveResultOnFailure = false,
+        Func<DateTime, DateTime, CancellationToken, Task<RemoteAnnotationStatistics[]>>? statisticsQuery = null)
     {
         if (Path is not { } path) return false;
         if (!TryDate(startText, out var start) || !TryDate(endText, out var end)
@@ -134,9 +143,15 @@ public sealed class NgProgressViewModel : IDisposable
         bool Current() => requested == version && Path == path && (isCurrent?.Invoke() ?? true);
         try
         {
-            var result = await query(path, start, end, cancel.Token);
+            var batchesTask = query(path, start, end, cancel.Token);
+            var statisticsTask = ReadStatisticsAsync(start, end, statisticsQuery, cancel.Token);
+            await Task.WhenAll(batchesTask, statisticsTask);
+            var result = await batchesTask;
             ct.ThrowIfCancellationRequested();
             if (!Current() || cancel.IsCancellationRequested) return false;
+            var statistics = await statisticsTask;
+            Statistics = statistics.Rows; StatisticsStatus = statistics.Status;
+            StatisticsLabel = $"{start:yyyy-MM-dd} 至 {end:yyyy-MM-dd}";
             Days = result; HasResult = true; Render();
             return true;
         }
@@ -158,6 +173,27 @@ public sealed class NgProgressViewModel : IDisposable
         }
     }
 
+    private static async Task<(RemoteAnnotationStatistics[] Rows, string Status)> ReadStatisticsAsync(
+        DateTime start, DateTime end,
+        Func<DateTime, DateTime, CancellationToken, Task<RemoteAnnotationStatistics[]>>? query, CancellationToken ct)
+    {
+        if (query is null) return ([], "");
+        try
+        {
+            var rows = await query(start, end, ct);
+            return (rows, rows.Length == 0 ? "所选日期暂无 NG 统计" : "");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "读取 NG 总览日期范围统计失败");
+            string status = ex is System.IO.IOException && ex.Message is
+                "请更新服务端以查看 NG 统计。" or "当前服务端未配置 Oracle NG 统计。"
+                ? ex.Message : "统计加载失败，查询可重试";
+            return ([], status);
+        }
+    }
+
     private void Render()
     {
         var previous = Rows.ToDictionary(day => day.Date);
@@ -169,7 +205,8 @@ public sealed class NgProgressViewModel : IDisposable
                 : day.Batches.Where(batch => batch.Annotated == (filter == NgProgressFilter.Annotated)).ToArray();
             if (batches.Length == 0) continue;
             if (previous.TryGetValue(day.Date, out var row)) row.Update(day, batches);
-            else row = new(day, batches, expanded.GetValueOrDefault(day.Date, next.Count == 0 && expanded.Count == 0));
+            else row = new(day, batches, expanded.GetValueOrDefault(day.Date,
+                expanded.Count == 0 && !next.Any(item => item.IsExpanded) && day.Batches.Any(batch => !batch.Annotated)));
             next.Add(row);
         }
         for (int index = 0; index < next.Count; index++)

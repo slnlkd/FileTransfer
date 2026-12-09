@@ -6,5 +6,8 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<ProjectReference Include="../Transfer.Core/Transfer.Core.csproj" />
+		<Compile Include="../Shared/Browser/NgProgressViewModel.cs" Link="ClientState/NgProgressViewModel.cs" />
+		<Compile Include="../Shared/Browser/NgDayRow.cs" Link="ClientState/NgDayRow.cs" />
+		<Compile Include="../RemoteFiles.Client/Publishing/ReleaseNotesFormatting.cs" Link="ClientState/ReleaseNotesFormatting.cs" />
 	</ItemGroup>
 </Project>

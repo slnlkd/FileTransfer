@@ -39,14 +39,12 @@ internal sealed class UpdateConfirmationWindow : Window
         layout.Children.Add(summary);
         var label = new TextBlock { Text = "更新说明", Margin = new Thickness(0, 12, 0, 6) };
         Grid.SetRow(label, 1); layout.Children.Add(label);
-        var notes = new TextBox
+        var notes = new ReleaseNotesView
         {
             Name = "ReleaseNotes", Text = string.IsNullOrWhiteSpace(info.Notes) ? "本次更新未提供说明。" : info.Notes,
-            IsReadOnly = true, IsUndoEnabled = false, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Height = double.NaN, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(8)
         };
-        notes.SetResourceReference(StyleProperty, "RoundedTextInput");
         RegisterName(notes.Name, notes);
         Grid.SetRow(notes, 2); layout.Children.Add(notes);
         var hint = new TextBlock { Text = "更新完成后客户端会自动重启。", Margin = new Thickness(0, 10, 0, 0) };

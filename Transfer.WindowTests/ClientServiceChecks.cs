@@ -201,9 +201,9 @@ internal static class ClientServiceChecks
             dialog.Show(); dialog.UpdateLayout();
             if (dialog.SizeToContent != SizeToContent.Manual || dialog.ResizeMode != ResizeMode.NoResize || dialog.ActualHeight > 440)
                 throw new Exception("更新确认窗应固定尺寸，不能随发布说明增长");
-            var text = (System.Windows.Controls.TextBox)dialog.FindName("ReleaseNotes");
+            var text = (System.Windows.Controls.RichTextBox)dialog.FindName("ReleaseNotes");
             var accept = (System.Windows.Controls.Button)dialog.FindName("ConfirmUpdate");
-            if (text.Text != notes || text.VerticalScrollBarVisibility != System.Windows.Controls.ScrollBarVisibility.Auto
+            if ((string?)text.GetType().GetProperty("Text")!.GetValue(text) != notes || text.VerticalScrollBarVisibility != System.Windows.Controls.ScrollBarVisibility.Auto
                 || text.ExtentHeight <= text.ViewportHeight)
                 throw new Exception("长更新说明应完整保留并提供内部滚动");
             Point position = accept.TranslatePoint(new Point(), dialog);

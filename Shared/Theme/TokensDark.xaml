@@ -22,6 +22,8 @@
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#26343C" />
     <SolidColorBrush x:Key="DangerBrush" Color="#F08A80" />
     <SolidColorBrush x:Key="WarningBrush" Color="#E2B45E" />
+    <SolidColorBrush x:Key="AnnotationActionBrush" Color="#C18B2D" />
+    <SolidColorBrush x:Key="AnnotationActionInkBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="SuccessBrush" Color="#6FCB90" />
     <SolidColorBrush x:Key="FocusBrush" Color="#7FB3CC" />
     <SolidColorBrush x:Key="HoverOverlayBrush" Color="#14FFFFFF" />
