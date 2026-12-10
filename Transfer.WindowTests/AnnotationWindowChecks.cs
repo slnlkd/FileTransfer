@@ -293,7 +293,7 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("标注窗口应显示当前图片在批次中的位置");
             var pendingState = FindButton(viewer, "未标注") ?? throw new Exception("状态图标应保留未标注悬停说明");
             if (FindDescendant<System.Windows.Shapes.Path>(pendingState) is not { IsVisible: true } statusGlyph
-                || statusGlyph.Stroke != viewer.FindResource("WarningBrush"))
+                || statusGlyph.Stroke != viewer.FindResource("AnnotationActionBrush"))
                 throw new Exception("未标注状态应显示琥珀色图标");
             var categoryPlaceholder = FindTextBlocks(viewer).FirstOrDefault(block => block.Text == "请选择异常归类")
                 ?? throw new Exception("异常归类应显示占位提示");
@@ -569,9 +569,11 @@ internal static partial class RemoteWindowChecks
                 var statusFilter = (RadioButton)NgPart(browser, name);
                 if (!Equals(statusFilter.ToolTip, label) || statusFilter.Content is not StackPanel filterContent
                     || !filterContent.Children.OfType<TextBlock>().Any(text => text.Text == $"{label} {count}")
-                    || (name == "NgAllFilter"
-                        ? !filterContent.Children.OfType<System.Windows.Shapes.Path>().Any()
-                        : !HasStatusMark(filterContent, name == "NgDoneFilter")))
+                    || !filterContent.Children.OfType<System.Windows.Shapes.Path>().Any(glyph => name == "NgAllFilter"
+                        || (glyph.Data.ToString() == statusFilter.FindResource(name == "NgDoneFilter"
+                                ? "IconAnnotationDoneGeometry" : "IconAnnotationPendingGeometry").ToString()
+                            && glyph.Stroke == statusFilter.FindResource(name == "NgDoneFilter"
+                                ? "SuccessBrush" : "AnnotationActionBrush"))))
                     throw new Exception($"「{label}」筛选应同时显示图标、状态文字和数量");
             }
             pendingFilter.IsChecked = true;

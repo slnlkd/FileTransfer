@@ -14,6 +14,7 @@ public partial class MainWindow
             service.ListFilter = query.ApplyAsync;
             service.NgBatchQuery = query.FindBatchesAsync;
             service.AnnotationRepository = annotations = new(settings);
+            service.NgImageExportQuery = annotations.ReadNgImageExportAsync;
         }
         var diagnostics = new OracleAnnotationDiagnostics(settings, annotations, service.NgBatchQuery is not null);
         service.AnnotationDiagnostics = new(diagnostics.Snapshot, diagnostics.VerifyAsync);

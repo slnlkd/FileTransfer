@@ -65,7 +65,7 @@ internal sealed class ContinuousAnnotationBar
         AddProgressIcon(completedGeometry, "已标注", "SuccessBrush");
         AddProgress($" {session.Completed}/{session.Total}", "SuccessBrush");
         AddProgress("   ", "MutedBrush");
-        string remainingBrush = session.Remaining > 0 ? "WarningBrush" : "SuccessBrush";
+        string remainingBrush = session.Remaining > 0 ? "AnnotationActionBrush" : "SuccessBrush";
         AddProgressIcon(remainingGeometry, "剩余未标注批次", remainingBrush);
         AddProgress($" {session.Remaining}", remainingBrush);
         AddProgress(saved, session.Error.Length > 0 || imageFailed ? "DangerBrush" : "SuccessBrush");

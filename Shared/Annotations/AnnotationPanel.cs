@@ -857,7 +857,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             : historyError is not null ? "IconAnnotationUnknownGeometry"
             : batchAnnotated ? "IconAnnotationDoneGeometry" : "IconAnnotationPendingGeometry");
         annotationStatus.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,
-            model.IsWriting ? "AccentBrush" : historyError is not null ? "DangerBrush" : batchAnnotated ? "SuccessBrush" : "WarningBrush");
+            model.IsWriting ? "AccentBrush" : historyError is not null ? "DangerBrush" : batchAnnotated ? "SuccessBrush" : "AnnotationActionBrush");
         bool canBrowse = batchAnnotated && showAnnotatedImages is not null && historyError is null;
         annotationHistoryButton!.IsEnabled = !model.IsWriting && (annotated || canBrowse);
         annotationHistoryButton.ToolTip = historyError is not null ? statusText + "\n" + historyError

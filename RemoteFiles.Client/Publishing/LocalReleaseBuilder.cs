@@ -76,6 +76,7 @@ internal static class LocalReleaseBuilder
                 _ when value.Contains("/publishing/") || value.Contains("publish-update") || value.Contains("publishing.example") => "调整客户端版本准备、发布说明及多服务器发布流程。",
                 _ when value.Contains("/updates/") => "调整客户端更新检查、升级提示与安装流程。",
                 _ when value.Contains("ngoverview") || value.Contains("ngprogress") || value.Contains("ngdayrow") => "**NG 总览**：优化日期分组、批次状态与连续标注入口，展示查询日期内各机型 NG 统计。",
+                _ when value.Contains("ngimageexport") || value.Contains("ng-image-export") => "**NG 图片导出**：按日期、机型、机台及 Recipe 查询并跨服务器批量导出图片。",
                 _ when value.Contains("report") => "调整标注报表的查询、筛选与结果展示。",
                 _ when value.Contains("annotation") || value.Contains("/annotations/") => "调整图片标注、已有记录及标注列表交互。",
                 _ when value.Contains("image") || value.Contains("/viewers/") => "调整图片浏览、导航与缩放交互。",

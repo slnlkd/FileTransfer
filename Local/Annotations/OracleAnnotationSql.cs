@@ -22,6 +22,38 @@ internal static class OracleAnnotationSql
             "WHERE \"EquipmentNo\" = :equipmentNo AND \"AlignmentResult\" = :result " +
             "AND \"AlignmentStartTime\" >= :startUtc AND \"AlignmentStartTime\" < :endUtc AND \"Parameter2\" IS NOT NULL";
 
+    private const string EquipmentTypes = """
+        SELECT UPPER(TRIM(i."EquipmentNo")) AS equipment, MIN(TRIM(t."Name")) AS equipment_type
+        FROM "RCMDB"."RpaEquipmentInfos" i
+        JOIN "RCMDB"."RpaEquipmentTypes" t ON t."Id" = i."EquipmentTypeId"
+        GROUP BY UPPER(TRIM(i."EquipmentNo"))
+        """;
+
+    public static string SelectNgImageExport(Transfer.Core.Remote.NgImageExportFilter filter) => $"""
+        WITH equipment_types AS (
+            {EquipmentTypes}
+        ), batches AS (
+            SELECT TRUNC(r."AlignmentStartTime") AS batch_day,
+                   CASE UPPER(TO_NCHAR(e.equipment_type))
+                       WHEN N'DS616' THEN N'616'
+                       ELSE COALESCE(UPPER(TO_NCHAR(e.equipment_type)), N'未知机型')
+                   END AS equipment_type,
+                   UPPER(TRIM(r."EquipmentNo")) AS equipment, TRIM(r."Parameter2") AS batch,
+                   TRIM(r."RecipeNo") AS recipe, TRIM(r."ServerName") AS server_name
+            FROM {ResultsTable} r
+            LEFT JOIN equipment_types e ON e.equipment = UPPER(TRIM(r."EquipmentNo"))
+            WHERE r."AlignmentResult" = :pResult
+              AND r."AlignmentStartTime" >= :pStart AND r."AlignmentStartTime" < :pEnd
+              AND TRIM(r."EquipmentNo") IS NOT NULL AND TRIM(r."Parameter2") IS NOT NULL
+              {(filter.EquipmentNo.Length > 0 ? """AND UPPER(TRIM(r."EquipmentNo")) = UPPER(:pEquipment)""" : "")}
+              {(filter.RecipeNo.Length > 0 ? """AND INSTR(UPPER(TRIM(r."RecipeNo")), UPPER(:pRecipe)) > 0""" : "")}
+        )
+        SELECT DISTINCT batch_day, equipment_type, equipment, batch, recipe, server_name
+        FROM batches
+        {(filter.EquipmentType.Length > 0 ? "WHERE equipment_type = :pType" : "")}
+        ORDER BY batch_day DESC, equipment_type, equipment, batch, recipe, server_name
+        """;
+
     private const string AnnotationFields = "\"JOB_BATCH_NUMBER\",\"FAIL_TYPE\",\"FAIL_HANDLE_SOLUTION\",\"ANALYSIS_USER\",\"ANALYSIS_DATETIME\"," +
             "\"FILE_DIRECTORY\",\"" + NoteColumn + "\",\"EQP_TYPE\"";
     private const string AnnotationOrder = " ORDER BY \"ANALYSIS_DATETIME\" DESC NULLS LAST, \"ID\" DESC";

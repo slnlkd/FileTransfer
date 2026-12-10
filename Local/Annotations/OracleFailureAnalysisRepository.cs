@@ -89,6 +89,25 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         if (filter.Category.Length > 0) command.Parameters.Add("pCategory", OracleDbType.NVarchar2, AnnotationStore.NameLimit).Value = filter.Category;
     }
 
+    public async IAsyncEnumerable<NgImageExportRow> ReadNgImageExportAsync(NgImageExportFilter filter,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = Create(connection, OracleAnnotationSql.SelectNgImageExport(filter));
+        command.Parameters.Add("pResult", OracleDbType.NVarchar2, 50).Value = "N";
+        command.Parameters.Add("pStart", OracleDbType.TimeStamp).Value = DateTime.SpecifyKind(filter.StartDate, DateTimeKind.Unspecified);
+        command.Parameters.Add("pEnd", OracleDbType.TimeStamp).Value = DateTime.SpecifyKind(filter.EndDate.AddDays(1), DateTimeKind.Unspecified);
+        if (filter.EquipmentType.Length > 0) command.Parameters.Add("pType", OracleDbType.NVarchar2).Value = filter.EquipmentType;
+        if (filter.EquipmentNo.Length > 0) command.Parameters.Add("pEquipment", OracleDbType.NVarchar2).Value = filter.EquipmentNo;
+        if (filter.RecipeNo.Length > 0) command.Parameters.Add("pRecipe", OracleDbType.NVarchar2).Value = filter.RecipeNo;
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            yield return new(reader.GetDateTime(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                Text(reader, 4) ?? "", Text(reader, 5) ?? "");
+        }
+    }
+
     public Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime date, CancellationToken ct) => ReadStatisticsAsync(date, date.AddDays(1), ct);
     public async Task<RemoteAnnotationStatistics[]> ReadStatisticsAsync(DateTime start, DateTime endExclusive, CancellationToken ct)
     {

@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private RemoteUpdateInfo? pendingUpdate;
     private LogViewer? logViewer;
     private AnnotationReportWindow? annotationReportWindow;
+    private NgImageExportWindow? ngImageExportWindow;
     // 连接期间每 10 秒静默探测一次服务端更新清单，发布后无需重连即可出现蓝色提示。
     private static readonly TimeSpan UpdatePollInterval = TimeSpan.FromSeconds(10);
     private readonly DispatcherTimer updateTimer = new() { Interval = UpdatePollInterval };
@@ -102,6 +103,7 @@ public partial class MainWindow : Window
         }
         connecting = true; ConnectButton.IsEnabled = false; EndpointBox.IsEnabled = false; Browser.IsEnabled = false;
         annotationReportWindow?.Close();
+        ngImageExportWindow?.Close();
         updateCheck?.Cancel();
         updateCheck = null;
         pendingUpdate = null;
@@ -278,6 +280,27 @@ public partial class MainWindow : Window
         var window = new AnnotationReportWindow(createReport(client)) { Owner = this, Icon = Icon };
         annotationReportWindow = window;
         window.Closed += (_, _) => annotationReportWindow = null;
+        window.Show();
+    }
+
+    private void NgImageExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (closed || connecting || session.Client is not { } client)
+        {
+            SetStatus("请先连接服务端。", ThemeBrush("WarningBrush"));
+            return;
+        }
+        if (ngImageExportWindow is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var endpoints = recentEndpoints.Concat(EndpointSettingsService.PresetEndpoints).ToArray();
+        var model = new NgImageExportViewModel(client, endpoints, session.CreatePeer);
+        var window = new NgImageExportWindow(model, session.ConnectionToken) { Owner = this, Icon = Icon };
+        ngImageExportWindow = window;
+        window.Closed += (_, _) => ngImageExportWindow = null;
         window.Show();
     }
 

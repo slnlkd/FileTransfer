@@ -368,6 +368,23 @@ public sealed class RemoteFileClient(string host, int port)
     {
         var request = new RemoteRequest("annotation-report", Text: equipmentFilter, StartDate: start, EndDate: end,
             Protocol: RemoteProtocol.Version) { ReportFilter = filter?.Normalize() };
+        return await ReadRowsAsync(request, response => response.Annotations, "标注报表",
+            "当前服务端不支持直接查询标注报表，请更新服务端。", progress, ct).ConfigureAwait(false);
+    }
+
+    public Task<NgImageExportRow[]> QueryNgImageExportAsync(NgImageExportFilter filter, IProgress<int>? progress,
+        CancellationToken ct) =>
+        ReadRowsAsync(new RemoteRequest("ng-image-export-query", Protocol: RemoteProtocol.Version)
+            { NgExportFilter = filter.Normalize() }, response => response.NgExportRows, "NG 图片查询",
+            "当前服务端不支持 NG 图片查询，请更新服务端。", progress, ct);
+
+    public async Task<NgImageExportManifest> GetNgImageExportFilesAsync(NgImageExportBatch batch, CancellationToken ct) =>
+        (await CallAsync(new RemoteRequest("ng-image-export-files") { NgExportBatch = batch }, ct).ConfigureAwait(false))
+            .NgExportManifest ?? throw new IOException("服务端未返回 NG 图片清单");
+
+    private async Task<T[]> ReadRowsAsync<T>(RemoteRequest request, Func<RemoteResponse, T[]?> select,
+        string label, string unsupportedMessage, IProgress<int>? progress, CancellationToken ct)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var idleTimeout = TimeSpan.FromMinutes(2);
         try
@@ -376,27 +393,27 @@ public sealed class RemoteFileClient(string host, int port)
             using var socket = await Wire.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
             var stream = socket.GetStream();
             await Wire.WriteAsync(stream, request, timeout.Token).ConfigureAwait(false);
-            var rows = new List<RemoteAnnotation>();
+            var rows = new List<T>();
             while (true)
             {
                 timeout.CancelAfter(idleTimeout);
                 var response = await Wire.ReadAsync<RemoteResponse>(stream, timeout.Token).ConfigureAwait(false);
                 if (!response.Ok && response.Error == "未知的文件管理命令")
-                    throw new IOException("当前服务端不支持直接查询标注报表，请更新服务端。");
+                    throw new IOException(unsupportedMessage);
                 Ensure(response);
                 if (response.Stage == "完成")
                 {
-                    if (response.Total != rows.Count) throw new IOException("服务端返回的标注报表条数不完整。");
+                    if (response.Total != rows.Count) throw new IOException($"服务端返回的{label}条数不完整。");
                     return rows.ToArray();
                 }
-                if (response.Annotations is not { Length: > 0 } batch) throw new IOException("服务端返回了无效的报表数据。");
+                if (select(response) is not { Length: > 0 } batch) throw new IOException($"服务端返回了无效的{label}数据。");
                 rows.AddRange(batch);
                 progress?.Report(rows.Count);
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
         {
-            throw new TimeoutException("等待服务端标注报表响应超时。");
+            throw new TimeoutException($"等待服务端{label}响应超时。");
         }
     }
 

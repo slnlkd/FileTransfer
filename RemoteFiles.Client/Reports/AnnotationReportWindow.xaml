@@ -141,7 +141,7 @@
                     </StackPanel.Style>
                     <Ellipse Width="6" Height="6" Fill="{DynamicResource SuccessBrush}" Margin="0,0,5,0"/>
                     <TextBlock Text="已标注" Margin="0,0,10,0"/>
-                    <Ellipse Width="6" Height="6" Fill="{DynamicResource WarningBrush}" Margin="0,0,5,0"/>
+                    <Ellipse Width="6" Height="6" Fill="{DynamicResource AnnotationActionBrush}" Margin="0,0,5,0"/>
                     <TextBlock Text="未标注"/>
                 </StackPanel>
                 <ScrollViewer x:Name="StatisticsScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False">
@@ -160,7 +160,7 @@
                                                    AutomationProperties.Name="{Binding Annotated, StringFormat='已标注 {0:N0}'}"/>
                                         <TextBlock Text="/" Margin="5,0" Foreground="{DynamicResource MutedBrush}"/>
                                         <TextBlock Text="{Binding Unannotated, StringFormat=N0}" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource WarningBrush}"
+                                                   Foreground="{DynamicResource AnnotationActionBrush}"
                                                    AutomationProperties.Name="{Binding Unannotated, StringFormat='未标注 {0:N0}'}"/>
                                     </StackPanel>
                                 </Border>

@@ -60,9 +60,9 @@ internal static partial class RemoteWindowChecks
 
             if (progress.TranslatePoint(new Point(), viewer).Y < viewer.ActualHeight - 40
                 || runs[0].Foreground != viewer.FindResource("SuccessBrush")
-                || runs[2].Foreground != viewer.FindResource("WarningBrush")
+                || runs[2].Foreground != viewer.FindResource("AnnotationActionBrush")
                 || icons.Length != 2 || icons[0].Stroke != viewer.FindResource("SuccessBrush")
-                || icons[1].Stroke != viewer.FindResource("WarningBrush")
+                || icons[1].Stroke != viewer.FindResource("AnnotationActionBrush")
                 || progress.Text.Contains("已标注") || progress.Text.Contains("剩余")
                 || FindTextBlock(panel, "异常标注") is { IsVisible: true })
                 throw new Exception("底部应使用绿色完成和琥珀色待办图标加数字，表单去掉重复标题");

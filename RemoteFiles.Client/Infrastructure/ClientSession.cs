@@ -30,6 +30,8 @@ public sealed class ClientSession : IDisposable
     public CancellationToken ConnectionToken => connection?.Token ?? LifetimeToken;
     public RemoteFileClient? Client { get; private set; }
 
+    internal RemoteFileClient CreatePeer(string host, int port) => factory.Create(host, port);
+
     public RemoteFileClient BeginConnection(string host, int port)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

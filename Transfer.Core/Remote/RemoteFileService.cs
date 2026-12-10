@@ -24,6 +24,7 @@ public sealed class RemoteFileService : IAsyncDisposable
     // 可选的目录过滤扩展；未设置时列表请求保持原样。
     public Func<string, string, RemoteEntry[], Task<RemoteFilterResult>>? ListFilter { get; set; }
     public Func<string, DateTime, DateTime, CancellationToken, Task<RemoteBatchKey[]>>? NgBatchQuery { get; set; }
+    public Func<NgImageExportFilter, CancellationToken, IAsyncEnumerable<NgImageExportRow>>? NgImageExportQuery { get; set; }
     public AnnotationDatabaseDiagnostics? AnnotationDiagnostics { get; set; }
     public event Action<string>? Activity;
     public event Action<RemoteTransferProgress>? TransferProgress;
@@ -168,8 +169,21 @@ public sealed class RemoteFileService : IAsyncDisposable
                         response = new(true) { AnnotationStatistics = await Annotations.ReadStatisticsAsync(request.StartDate, request.EndDate, ct) };
                         break;
                     case "annotation-report":
-                        if (await SendAnnotationReportAsync(stream, request, ct) is not { } report) return;
+                        if (await SendRowsAsync(stream,
+                            token => Annotations.ReadReportAsync(request.StartDate, request.EndDate, request.Text, token, request.ReportFilter),
+                            rows => new(true, Annotations: rows), ct) is not { } report) return;
                         response = report;
+                        break;
+                    case "ng-image-export-query":
+                        var exportQuery = NgImageExportQuery ?? throw new IOException("服务端未配置 NG 图片导出查询");
+                        var exportFilter = request.NgExportFilter?.Normalize() ?? throw new IOException("缺少 NG 图片查询条件");
+                        if (await SendRowsAsync(stream, token => exportQuery(exportFilter, token),
+                            rows => new(true) { NgExportRows = rows }, ct) is not { } exportRows) return;
+                        response = exportRows;
+                        break;
+                    case "ng-image-export-files":
+                        var exportBatch = request.NgExportBatch ?? throw new IOException("缺少 NG 图片批次");
+                        response = new(true) { NgExportManifest = NgImageExportFiles.Read(Store, exportBatch, ct) };
                         break;
                     case "ng-overview":
                         var query = NgBatchQuery ?? throw new IOException("服务端未配置 NG 总览查询");
@@ -287,25 +301,26 @@ public sealed class RemoteFileService : IAsyncDisposable
             }
         }
     }
-    private async Task<RemoteResponse?> SendAnnotationReportAsync(Stream stream, RemoteRequest request, CancellationToken ct)
+    private static async Task<RemoteResponse?> SendRowsAsync<T>(Stream stream, Func<CancellationToken, IAsyncEnumerable<T>> read,
+        Func<T[], RemoteResponse> packet, CancellationToken ct)
     {
         const int batchSize = 128;
         using var report = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var disconnect = CancelReportOnDisconnectAsync(stream, report);
+        var disconnect = CancelQueryOnDisconnectAsync(stream, report);
         try
         {
-            var batch = new List<RemoteAnnotation>(batchSize);
+            var batch = new List<T>(batchSize);
             int total = 0;
-            await foreach (var row in Annotations.ReadReportAsync(request.StartDate, request.EndDate, request.Text, report.Token, request.ReportFilter))
+            await foreach (var row in read(report.Token))
             {
                 batch.Add(row);
                 total++;
                 if (batch.Count < batchSize) continue;
-                await Wire.WriteAsync(stream, new RemoteResponse(true, Annotations: batch.ToArray()), report.Token);
+                await Wire.WriteAsync(stream, packet(batch.ToArray()), report.Token);
                 batch.Clear();
             }
             if (batch.Count > 0)
-                await Wire.WriteAsync(stream, new RemoteResponse(true, Annotations: batch.ToArray()), report.Token);
+                await Wire.WriteAsync(stream, packet(batch.ToArray()), report.Token);
             return new(true, Total: total, Stage: "完成");
         }
         catch (OperationCanceledException) when (report.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -319,13 +334,13 @@ public sealed class RemoteFileService : IAsyncDisposable
         }
     }
 
-    private static async Task CancelReportOnDisconnectAsync(Stream stream, CancellationTokenSource report)
+    private static async Task CancelQueryOnDisconnectAsync(Stream stream, CancellationTokenSource report)
     {
-        // 报表请求发出后客户端只接收数据，关闭连接时及时取消数据库读取。
+        // 查询请求发出后客户端只接收数据，关闭连接时及时取消数据库读取。
         try
         {
             if (await stream.ReadAsync(new byte[1], report.Token) != 0)
-                Log.Debug("标注报表接收期间出现额外请求数据，结束当前查询");
+                Log.Debug("查询接收期间出现额外请求数据，结束当前查询");
         }
         catch (OperationCanceledException) when (report.IsCancellationRequested) { return; }
         catch (IOException) { }

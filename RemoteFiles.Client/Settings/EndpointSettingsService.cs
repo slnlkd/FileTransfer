@@ -16,7 +16,20 @@ public interface IEndpointSettingsService
 
 public sealed class EndpointSettingsService(string settingsPath) : IEndpointSettingsService
 {
-    public static readonly string[] PresetEndpoints = Enumerable.Range(181, 3).Select(address => $"10.100.40.{address}:9501").ToArray();
+    private static readonly (string Name, string Address)[] PresetServers =
+    [
+        ("RCM-AI-01", "10.100.40.181"),
+        ("RCM-AI-02", "10.100.40.182"),
+        ("RCM-AI-03", "10.100.40.183")
+    ];
+    public static readonly string[] PresetEndpoints = PresetServers.Select(server => FormatEndpoint(server.Address, 9501)).ToArray();
+
+    internal static string ResolvePresetHost(string host)
+    {
+        foreach (var server in PresetServers)
+            if (server.Name.Equals(host, StringComparison.OrdinalIgnoreCase)) return server.Address;
+        return host;
+    }
     public string Path => settingsPath;
     private sealed record Settings(string Host, int Port, string[]? RecentEndpoints = null);
     public (string Endpoint, string[] Recent) Load()

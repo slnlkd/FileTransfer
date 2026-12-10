@@ -100,6 +100,14 @@
                             ToolTip="标注报表">
                         <Path Data="M3,2 H13 V14 H3 Z M3,6 H13 M3,10 H13 M7,6 V14" Style="{StaticResource IconGlyph}" />
                     </Button>
+                    <Button Margin="0,0,2,0"
+                            Click="NgImageExport_Click"
+                            Style="{StaticResource WindowActionButton}"
+                            AutomationProperties.Name="导出 NG 图片"
+                            ToolTip="导出 NG 图片">
+                        <Path Data="M9,13.5 H2.5 V3 H13.5 V8 M2.5,10 L5.5,7 L8.5,10 M9,5.5 H9.01 M12,9.5 V14 M10,12 L12,14 L14,12"
+                              Style="{StaticResource IconGlyph}" />
+                    </Button>
                     <Button x:Name="ThemeButton"
                             Margin="0,0,2,0"
                             Click="Theme_Click"

@@ -84,6 +84,10 @@ internal static class ClientServiceChecks
             string changed = await Notes();
             if (changed.Contains("历史版本") || changed.Contains(".cs") || !changed.Contains("缩略图") || !changed.Contains("报表") || !changed.Contains("目录"))
                 throw new Exception("发布说明应按 staged/unstaged/untracked 实际功能生成摘要，不能重复旧草稿或列源码路径");
+            await Write("RemoteFiles.Client/Reports/NgImageExportWindow.xaml", "untracked export");
+            string export = await Notes();
+            if (!export.Contains("NG 图片导出") || export.Contains("图片浏览"))
+                throw new Exception("NG 图片导出应按功能摘要，不能落到图片浏览类别");
             await Write("Local/release-notes.txt", "适用版本: 2.2.2\n旧版本草稿");
             if ((await Notes()).Contains("旧版本草稿")) throw new Exception("其他版本草稿不应复用");
             await Write("Local/release-notes.txt", "适用版本: 2.2.3\n修复加载图片时关闭窗口的异常。");
@@ -96,7 +100,7 @@ internal static class ClientServiceChecks
             catch (OperationCanceledException) when (canceled.IsCancellationRequested) { }
             var normalize = ClientType("LocalReleaseBuilder").GetMethod("NormalizeVersion", BindingFlags.Static | BindingFlags.NonPublic)!;
             if (!Equals(normalize.Invoke(null, ["2.2"]), "2.2.0")) throw new Exception("大版本应规范为三段版本号");
-            Console.WriteLine("通过：发布说明实际更改摘要、重命名、版本草稿隔离、最近提交回退、取消及大版本格式");
+            Console.WriteLine("通过：发布说明实际更改摘要、重命名、版本草稿隔离、最近提交回退、图片导出归类、取消及大版本格式");
         }
         finally
         {

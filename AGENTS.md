@@ -78,7 +78,7 @@ dotnet run --project .\Transfer.SmokeTests -c Release --no-build -- --performanc
 dotnet run --project .\Transfer.WindowTests -c Release --no-build -- --suite annotation
 ```
 
-可用专项包括 `state`、`client-services`、`navigation`、`images`、`file-operations`、`annotation-report`、`report-state`、`viewer-state`、`ng-overview`、`continuous-annotation`。增加新分组时同步维护本文。多个窗口测试进程不要并行运行，以免争抢焦点、鼠标和剪贴板。
+可用专项包括 `state`、`client-services`、`navigation`、`images`、`file-operations`、`annotation-report`、`report-state`、`viewer-state`、`ng-overview`、`continuous-annotation`、`ng-export`。增加新分组时同步维护本文。多个窗口测试进程不要并行运行，以免争抢焦点、鼠标和剪贴板。
 
 ## 验证与交接质量
 

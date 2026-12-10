@@ -1,8 +1,36 @@
 # 下一个智能体交接
 
-最后更新：2026-12-10。上一阶段更改（连续标注、NG 总览、发布配置随包交付等）已随客户端 2.2.6 发布，并已本地提交；日期之间短横线的调整未进入 2.2.6，已随本次提交一并入库。今天的 NG 图片导出改动仍保留在工作区，未提交、未发布。基线 main `706c0c6`；此前 1920×1080 备注标签自适应修复一并保留。先读根目录 [AGENTS.md](../AGENTS.md)、本文及[图片导出计划](superpowers/plans/2026-12-10-ng-image-export.md)，再核对实际 Git 状态。第五、八、九阶段已完成，第六、七阶段仍跳过；本轮不是新一轮通用架构拆分。
+最后更新：2026-12-10。本轮 NG 图片导出、紧凑四机型统计、原位流光进度、自动筛选及重置、标注状态颜色统一和发布摘要修复已完成，用户明确授权本地 Git 提交，随后自行发布客户端。提交前基线 main `55ad29d`；本轮不推送、不修改线上。当前发布记录仍指向不可覆盖的 2.2.9 包，发布需“创建新版本”，按现有版本目录下一版为 2.2.10。先读根目录 [AGENTS.md](../AGENTS.md)、本文、[图片导出计划](superpowers/plans/2026-12-10-ng-image-export.md)及[自动查询计划](superpowers/plans/2026-12-10-ng-export-auto-query.md)，再核对实际 Git 状态。第五、八、九阶段已完成，第六、七阶段仍跳过；本轮不是新一轮通用架构拆分。
 
 ## 用户目标与本轮授权
+
+2026-12-10 提交前收尾：用户授权将本轮全部更改提交 Git，发布客户端由用户执行。独立只读审查未发现确定阻断缺陷。Release 全解决方案构建通过（0 警告/0 错误，`artifacts/ng-export-precommit-build.log`），完整冒烟 225 项通过（`artifacts/ng-export-precommit-smoke.log`），完整 WPF 回归最终退出 0（`artifacts/ng-export-precommit-windows-final.log`，包含新增 ng-export 专项）。完整窗口首跑在 AnnotationWindowChecks:575 的旧圆点模板断言失败，已按此前 HEAD 中实际时钟/勾 Path 图标修正断言，不改 UI，保留批次卡片状态检查；日志 `artifacts/ng-export-precommit-windows.log`。真实 Oracle、跨来源清单/下载、Recipe 路径及导出取消仍不能宣称已通过现场验证。发布草稿改为匹配 2.2.10 并更新最终功能描述；干净 Git 状态下现有发布逻辑仍回退最近提交标题，发布窗口应核对说明。不更改源码版本、已有 ZIP、manifest 或发布指针，不入库本地配置和 artifacts。
+
+2026-12-10，用户要求 NG 导出筛选自动查询，并在查询按钮旁新增重置。已实现日期/机型选择后立即查询、机台/Recipe 文本 500ms 防抖、Enter 立即查询，查询按钮保留刷新；重置恢复昨天、全部机型和空文本，保留导出目录，多个字段只触发一次查询。更新期间保留上次统计并禁用导出，筛选仍可编辑；失败/取消保留统计并标明未更新，旧查询通过取消令牌及版本检查拒绝迟到回填。导出过程仍禁用筛选。详见 [自动查询计划](superpowers/plans/2026-12-10-ng-export-auto-query.md)。
+
+最终 Release 全解决方案构建通过（0 警告/0 错误），新增 `--suite ng-export` 真实窗口专项退出 0，使用本地 TCP 模拟服务验证防抖、日期/机型、Enter、重置、失败保留、迟到结果及取消/关窗连接释放；新专项已纳入完整回归并在 AGENTS.md 登记。日志 `artifacts/ng-export-auto-query-build.log`、`artifacts/ng-export-auto-query-window.log`。未运行完整窗口回归或现场数据库查询。测试客户端已生成：`%LOCALAPPDATA%/RPAFileTransfer-NG-Test-20261210-auto-query/FileTransfer.Client.exe`，publish 退出 0，DLL 哈希及 EXE/DLL 无低完整性标签已核对。未操作用户原有进程、未提交、推送或发布。
+
+2026-12-10，用户反馈固定 330 DIP 的预留区留白不好看，并明确执行“状态与计数合并到目录框、文件名悬停、下方只留细流光”的建议。窗口初始/最小高度收紧至 285 DIP，目录输入框和状态面板在同一个 30 DIP 槽位切换，结果及打开目录入口仍在该槽位；长状态文字省略并可悬停查看全文、当前文件和目标目录，流光条也可悬停查看文件名，移除原来的状态/文件名独立行。重新选择目录恢复显示路径。Release 全解决方案构建通过（0 警告、0 错误，`artifacts/ng-export-inline-progress-build.log`）。隔离源 XAML 布局检查确认打开、查询、导出及结束均保持同一窗高（当前 DPI 下 285.33 DIP）、正常无滚动、路径和状态互斥、文件名提示正确，异常展开内部滚动，预览为 `artifacts/ng-export-inline-progress-preview.png`；未执行现场点击或完整窗口回归。
+
+本轮测试客户端：`%LOCALAPPDATA%/RPAFileTransfer-NG-Test-20261210-inline-progress/FileTransfer.Client.exe`。publish 成功（`artifacts/ng-export-inline-progress-publish.log`），DLL 与本次 Release 构建哈希一致，EXE/DLL 无低完整性标签。未覆盖旧测试目录、未操作 VS、未提交或发布。
+
+2026-12-10，用户实测确认上一版背景同步未解决闪黑，并提供截图：点击导出后窗体底部新增整片区域为黑色。改为手动初始高度/最小高度 330 DIP，统计区及底部进度/文件名使用 Hidden 占位，查询、开始导出、结束不再触发原生窗口自动增高；异常明细通过窗口内滚动查看，仍可手动调整大小，流光模板保留。Release 全解决方案构建通过（0 警告、0 错误，`artifacts/ng-export-stable-layout-build.log`）。源 XAML 的隔离布局检查使用实际只读 ModelSummary 样本（资源合并展开、日期控件以同高度输入框替代），首次打开/查询开始及结束/导出开始及结束均高 330、正常状态滚动高度 0；异常展开仍高 330，内部可滚动。不能等同于现场视觉无闪黑，仍待用户确认。
+
+本轮新测试客户端：`%LOCALAPPDATA%/RPAFileTransfer-NG-Test-20261210-stable-layout/FileTransfer.Client.exe`。本地 publish 退出 0（`artifacts/ng-export-stable-layout-publish.log`），DLL 与当前 Release 哈希一致，EXE/DLL 无低完整性标签。未覆盖已打开的旧测试目录，未操作用户 VS、未运行完整窗口回归、未发布。电脑操作工具此前三次连接均失败（native pipe unavailable），没有成功执行现场点击。
+
+闪黑修复测试客户端已生成：`%LOCALAPPDATA%/RPAFileTransfer-NG-Test-20261210-no-black-flash/FileTransfer.Client.exe`。本地 publish 退出 0（`artifacts/ng-export-no-black-flash-publish.log`），DLL 哈希与本次 Release 构建一致，EXE/DLL ACL 未见低完整性标签。未启动或覆盖此前测试客户端，用户需打开新目录程序验证。
+
+2026-12-10，处理 NG 导出窗口首次打开/显示进度前底部新增区域闪黑。用户确认黑块位于底部/新增进度区域。隔离 WPF 复现显示：`SizeToContent=Height` 增加 42 DIP 内容后窗口从 137.33 增至 179.33 DIP，但底层 `HwndTarget.BackgroundColor` 在白色窗口下仍为黑色。窗口现于 SourceInitialized 及 Background 属性/画刷变化时将底层绘制背景同步为当前主题色，保留自动高度和流光。直接提取本次三个方法的隔离窗口检查确认首次显示、增高、收起、深色背景及画刷色变化均同步正确。Release 全解决方案构建通过，0 警告、0 错误（`artifacts/ng-export-resize-background-build.log`）。实际整窗测试宿主资源上下文无法解析 GhostButton，未作为真实启动证据；现场闪黑消失仍待用户确认。未运行完整窗口回归，未操作用户 VS 或运行中的测试目录，未发布。
+
+2026-12-10，按用户要求生成独立本地测试客户端，目录为 `%LOCALAPPDATA%/RPAFileTransfer-NG-Test-20261210-compact-fixed`，入口 `FileTransfer.Client.exe`。Release publish 退出 0（`artifacts/ng-export-test-client-publish.log`）；程序集 2.2.0.0，与当前 Release 构建 DLL 的 SHA-256 相同，包含四机型紧凑布局及只读绑定修复。核对目录、EXE、DLL 的 ACL 未见低完整性标签，本机用户有完全控制权限；部署副本发布入口关闭。未启动程序、未验证实际导出，未操作 VS 或已有测试目录，未生成更新包或修改线上清单。
+
+2026-12-10，修复四机型统计的运行时 XAML 绑定异常：`ProgressBar.Value` 默认双向绑定，但 `ModelSummary.Share` 是只读计算属性，必须显式 `Mode=OneWay`。已使用实际行模板和只读 CLR 样本复现相同异常，再确认修复后 Value=0.153153153153153、百分比=15.3%。前次隔离验证的数据源是可写 DataTable 列，不能作为只读模型加载成功的证据。Release 全解决方案构建通过，0 警告、0 错误（`artifacts/ng-export-readonly-binding-build.log`）。未运行完整窗口回归，未操作用户 VS 调试进程；已暂停的旧进程需用户重新启动调试才能加载修复。未提交、推送或发布。
+
+2026-12-10，按用户确认的紧凑原型调整 NG 导出统计区：左侧叠层图标加总数，右侧固定 616、9100、AR3000、AR7000 四行（23 DIP），各行显示色点、机型、独立横条、无单位数量及占比；比例以本次查询去重总批次数为分母，零值保留行和空条。移除服务器来源统计及原有分段总条，Recipe 数保留在总数悬停和辅助说明。筛选日期标题缩为“日期”，窗口外边距收紧至 10 DIP，保持原有明暗主题支持。导出进度保留细线流光，与统计比例条分开。Release 全解决方案构建通过，0 警告、0 错误（`artifacts/ng-export-fixed-models-build.log`）；隔离 WPF 检查确认样本 51/236/23/23 对应的显示数值、占比、四色及条长正确，四行总高 92 DIP，零值空条正常。流光位移采样从 -0.252 移至 -0.116，隐藏后动画停止。未运行窗口回归，未进行现场跨服务器导出验证；未提交、推送或发布。
+
+2026-12-10，完成客户端 UI 一致性审查后的两处修复。NG 导出异常明细采用主题色折叠标题和箭头，补齐悬停及键盘焦点边框；连续标注剩余数量、信息卡未标注图标、报表未标注图例和数量统一使用 `AnnotationActionBrush`。导出底栏目录、导出、取消按钮保持 27×26，取消图标统一为 14 DIP，保留已确认的分享图标、统计四色、紧凑布局和流光。两端标注窗口原有颜色断言同步到新资源。Release 全解决方案构建通过，0 警告、0 错误，日志 `artifacts/ui-consistency-build.log`；隔离 WPF 检查确认日间/夜间标题及箭头读取对应主题色，展开/收起双向绑定正常。未运行窗口回归，未核验现场 DPI。未提交、推送或发布。
+
+2026-12-10，修复发布说明缺少 NG 图片导出。根因是自动摘要按路径归类，`NgImageExport*` 先命中报表或图片浏览类别。已在 `LocalReleaseBuilder.SummarizeChanges` 增加 `ngimageexport`/`ng-image-export` 规则，并在 `client-services` 检查中补充断言。2.2.8 的说明已写入 manifest，不能原地替换；已在 `Local/release-notes.txt` 准备 `适用版本: 2.2.9` 的正文，运行中的客户端创建新版本时会直接采用，无需重启。Release 全解决方案构建 0 警告、0 错误，`--suite client-services` 通过。未提交、未推送或修改线上文件。
 
 2026-12-10，修复客户端发布“构建失败”。日志 `artifacts/publish/local-release-2.2.7-*.log` 显示 `RemoteFiles.Client.csproj` 的 `WriteClientPublishingSettings` 目标引用了尚不存在的 `Local/Write-ClientPublishingSettings.ps1`（MSB3073/-196608）。已补齐脚本：读取本机 `publishing.json`，写入发布目录时保留服务器列表、把 `sourceDirectory` 指向仓库根并固定 `enabled=false`；无本机配置时跳过。用 `dotnet publish` 输出到 `artifacts/verification/publish-settings-check` 验证退出码 0、配置字段与程序集版本正确，验证目录已清理。运行中的发布窗口直接“重试”即可，无需重启客户端。细节见[实施记录](superpowers/plans/2026-12-09-bundle-client-publishing-settings.md)。该修复已随上一阶段更改本地提交，未推送或修改线上文件。
 

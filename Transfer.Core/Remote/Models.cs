@@ -64,6 +64,8 @@ public record RemoteRequest(string Command, string Path = "", string? Text = nul
     public string? AnnotationId { get; init; }
     public DateTime? AnnotationTime { get; init; }
     public RemoteAnnotationReportFilter? ReportFilter { get; init; }
+    public NgImageExportFilter? NgExportFilter { get; init; }
+    public NgImageExportBatch? NgExportBatch { get; init; }
     public string? PreviousCategory { get; init; }
     public string? PreviousPlan { get; init; }
     public string? PreviousNote { get; init; }
@@ -79,6 +81,8 @@ public record RemoteResponse(bool Ok, string? Error = null, RemoteEntry[]? Entri
     public bool? BatchHasAnnotations { get; init; }
     public AnnotationDatabaseInfo? AnnotationDatabase { get; init; }
     public RemoteAnnotationStatistics[]? AnnotationStatistics { get; init; }
+    public NgImageExportRow[]? NgExportRows { get; init; }
+    public NgImageExportManifest? NgExportManifest { get; init; }
 }
 // 目录过滤扩展的返回值：过滤后的条目，以及可选的提示信息。
 public record RemoteFilterResult(RemoteEntry[] Entries, string? Warning = null);

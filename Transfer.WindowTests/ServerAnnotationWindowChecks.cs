@@ -46,7 +46,7 @@ internal static partial class RemoteWindowChecks
                     throw new Exception("当前图片应醒目显示文件创建日期和时分秒");
             }
             CheckImageDate(images[0]);
-            CheckStatusColor(panel, "未标注", "WarningBrush");
+            CheckStatusColor(panel, "未标注", "AnnotationActionBrush");
             await viewer.MoveAsync(1);
             CheckImageDate(images[1]);
             await viewer.MoveAsync(-1);
@@ -86,7 +86,7 @@ internal static partial class RemoteWindowChecks
             viewer = new ServerImageViewer(endpoint, images, images[0].Path, new ServerAnnotationContext(folder, folder, []));
             Prepare(viewer); viewer.Show();
             await WaitAsync(() => FindImage(viewer)?.Source is not null);
-            CheckStatusColor(FindDescendant<ServerAnnotationPanel>(viewer)!, "未标注", "WarningBrush");
+            CheckStatusColor(FindDescendant<ServerAnnotationPanel>(viewer)!, "未标注", "AnnotationActionBrush");
             Console.WriteLine("通过：服务端共用标注表单、绑定输入、远程提交后关闭和撤销全部记录");
         }
         finally
