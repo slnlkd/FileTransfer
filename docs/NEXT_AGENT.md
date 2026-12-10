@@ -1,12 +1,44 @@
 # 下一个智能体交接
 
-最后更新：2026-12-09。用户授权实现“按日期连续标注”，连续标注功能及共用窗体布局、标题栏操作/底栏提示整合、结束自动关闭已完成，尚未提交、推送或发版。基线 main `8a70875`；此前 1920×1080 备注标签自适应修复一并保留。先读根目录 [AGENTS.md](../AGENTS.md)、本文及[连续标注计划](superpowers/plans/2026-12-09-day-annotation-session.md)，再核对实际 Git 状态。第五、八、九阶段已完成，第六、七阶段仍跳过；本轮不是新一轮通用架构拆分。
+最后更新：2026-12-10。上一阶段更改（连续标注、NG 总览、发布配置随包交付等）已随客户端 2.2.6 发布，并已本地提交；日期之间短横线的调整未进入 2.2.6，已随本次提交一并入库。今天的 NG 图片导出改动仍保留在工作区，未提交、未发布。基线 main `706c0c6`；此前 1920×1080 备注标签自适应修复一并保留。先读根目录 [AGENTS.md](../AGENTS.md)、本文及[图片导出计划](superpowers/plans/2026-12-10-ng-image-export.md)，再核对实际 Git 状态。第五、八、九阶段已完成，第六、七阶段仍跳过；本轮不是新一轮通用架构拆分。
 
 ## 用户目标与本轮授权
+
+2026-12-10，修复客户端发布“构建失败”。日志 `artifacts/publish/local-release-2.2.7-*.log` 显示 `RemoteFiles.Client.csproj` 的 `WriteClientPublishingSettings` 目标引用了尚不存在的 `Local/Write-ClientPublishingSettings.ps1`（MSB3073/-196608）。已补齐脚本：读取本机 `publishing.json`，写入发布目录时保留服务器列表、把 `sourceDirectory` 指向仓库根并固定 `enabled=false`；无本机配置时跳过。用 `dotnet publish` 输出到 `artifacts/verification/publish-settings-check` 验证退出码 0、配置字段与程序集版本正确，验证目录已清理。运行中的发布窗口直接“重试”即可，无需重启客户端。细节见[实施记录](superpowers/plans/2026-12-09-bundle-client-publishing-settings.md)。该修复已随上一阶段更改本地提交，未推送或修改线上文件。
+
+2026-12-10，修复 NG 导出细线流光未启动的问题。隔离 WPF 诊断复现原模板高光位移固定为 -1，改用进度条自身属性触发动画后，在 31% 的进度条上实际采样确认亮点从已完成段第 21 像素移至第 57 像素，未完成段亮度不变，控件隐藏后动画停止。关闭系统动画时保留静态高光。客户端 Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-progress-sweep-fix-build.log`。测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-sweep-fixed`，未运行回归。
+
+2026-12-10，NG 图片导出进度采用确认的「细线流光」。下载阶段高光扫过 5 DIP 细条的已完成部分，条长仍按实际处理量计算。查找阶段复用原有不确定进度条，已完成段高光仅在进度条可见且系统启用动画时运行。客户端 Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-progress-sweep-build.log`。测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-progress-sweep`，未运行回归。
+
+2026-12-10，NG 导出目录为空时提示「请选择导出目录」，导出按钮可悬停查看禁用原因。导出结束后原位显示保存结果，收起进度条和当前文件名，已有文件保存时继续提供「打开目录」。客户端 Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-status-build.log`。测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-export-status`，未运行回归。
+
+2026-12-10，NG 导出弹窗机台编号和 RecipeNo 输入框在有内容时显示清除按钮，单击清空对应字段并让焦点回到该输入框，沿用原有筛选变更后的重新查询提示。客户端 Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-clear-filters-build.log`。测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-clear-filters`，未运行回归。
+
+2026-12-10，NG 导出兼容旧版查询接口的 RecipeNo 精确匹配。仍由服务端按日期、机型、机台返回 Oracle 结果，客户端在批次去重前做不区分大小写的包含筛选。仅填写 RecipeNo 时显示去重 Recipe 数量，有文件保存时在导出结果旁提供「打开目录」链接，指向该次实际导出目录。客户端 Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-recipe-directory-build.log`。本地测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-recipe-directory`。未进行窗口回归或现场查询验证。
+
+2026-12-10，NG 导出分布条和机型图例改用蓝、琥珀、绿、紫分别标识 616、9100、AR3000、AR7000，图例色点由 5 增至 7。客户端 Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-model-colors-build.log`。测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-model-colors`，未运行回归。
+
+2026-12-10，按确认的日间原型更新 NG 导出弹窗。统计区上排用叠层图标、总数和按批次数分段的机型分布条，下排合并带色点的机型计数和带服务器图标的来源计数。目录和导出按钮缩至 27×26，导出使用 Font Awesome Regular Share From Square。实际下载进度继续在导出区显示。RemoteFiles.Client Release 构建通过，0 警告、0 错误，日志为 `artifacts/ng-export-distribution-build.log`。独立测试客户端输出至用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-distribution`，已核对 EXE 无低完整性标签。本轮未跑回归、未部署。
+
+2026-12-10，NG 导出统计按用户要求改成与总览一致的紧凑灰底栏。第一行靠左显示总批次和各机型，第二行显示来源、机台数和 Recipe 数。空闲时隐藏空状态行，取消大数字卡片和等宽列。RemoteFiles.Client Release 构建通过，正常权限测试目录为用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-stats-compact`。日志为 `artifacts/ng-export-compact-statistics-build.log`，未运行回归。
+
+2026-12-10，NG 图片导出已应用确认的原型。显示去重批次总数、各机型和来源的批次数、机台及 Recipe 数量。查询、目录、导出和取消改为图标，取消用圆形叉号。导出区显示细进度条、已处理张数和百分比。目录默认 `日期_机型/高倍或低倍/图片`，启用 RecipeNo 筛选时增加实际 RecipeNo 层 `日期_机型/RecipeNo/高倍或低倍/图片`。Oracle RecipeNo 改为忽略大小写的包含匹配，同批多条匹配 Recipe 时清单只读一次，图片分别进入相应 Recipe 目录。Release 全解决方案构建通过，正常权限的新本地测试客户端位于用户 LocalAppData 下的 `RPAFileTransfer-NG-Test-20261210-stats`。未运行回归，尚未部署新的服务端模糊查询。
+
+2026-12-10，NG 图片导出弹窗去掉查询结果表，显示按实际导出规则去重后的批次总数，导出异常明细默认折叠。导出前验证能否创建本地子目录，权限不足时在联网查图前提示一次。现场诊断确认 VS 启动的客户端 EXE 从源码目录继承了 Windows 低完整性标签，其进程没有在 D 盘普通目录创建子目录的有效权限。客户端 Release 构建通过，输出到用户本地应用数据目录下的独立测试目录，已核对新 EXE 无低完整性标签。构建日志为 `artifacts/ng-export-compact-client-build.log`。未终止 VS 调试进程，未执行回归测试或发布。
+
+2026-12-10，现场查询显示 ServerName 实际返回 `RCM-AI-01`、`RCM-AI-02`、`RCM-AI-03`，原客户端把名称当成 IP 匹配，导致全部判为未配置。客户端已用预设端点统一名称和 IP，再对批次分组去重。现场只读探测确认 01 的清单接口返回样本 17 张，另外两台仍返回未知命令，需部署之前交付的服务端 1.6.23 才能导出其批次。本轮仅改客户端，Release 全解决方案构建通过，未执行回归或重新制作部署包。
+
+2026-12-10，已为用户现场测试生成服务端手动替换包 `artifacts/packages/FileTransfer.Server-1.6.23-win-x64.zip`。发布参数指定 1.6.23，ZIP 内程序集 1.6.23.0，x64 自包含 .NET 及 WPF 运行时 10.0.16，含 Oracle 驱动和两个 NG 图片导出命令。ZIP 共 404 个文件，SHA-256 为 `CA2C05BB2E07B8A729A6EA239CFD472F16594BEE2F02ECA5085D79E4B4500C82`。服务端 Release 发布、ZIP 完整性及哈希核对通过（`artifacts/server-1.6.23-publish.log`）。保留 1.6.22 回滚包和客户端发布指针，现场配置、updates 和 Logs 排除。暂存目录清理被自动审批策略拦截，`artifacts/server-stage-1.6.23-ngexport` 仍保留。停服备份后覆盖包内文件，用户负责现场替换和测试。
+
+2026-12-10，NG 图片一键导出已实现，见[实施计划](superpowers/plans/2026-12-10-ng-image-export.md)。资源管理器右上角新增图标，独立窗口默认查询昨天。Oracle 只读查询按日期、机型、机台编号及 RecipeNo 筛选，按 ServerName 自动分流，不切换主窗口。文件按日期机型、机台、完整批次、高低倍输出，616 无倍数后缀归高倍。包含进度、取消、分类失败明细和重名保留。Release 全解决方案构建通过（0 警告、0 错误），日志为 `artifacts/ng-image-export-build.log`。未运行回归测试，未提交或部署。实际 Oracle 与三台服务器联调需在更新服务端和客户端后验收。
+
+2026-12-10，NG 总览两个日期控件之间换成短横线。Release 全解决方案构建通过，0 警告、0 错误，未运行回归测试。该调整已随上一阶段更改本地提交。
 
 从列表打开已标注批次时，`RemoteBrowser` 优先选中仍存在的第一张已标注图片，`ImageViewer` 根据首次打开的图片初始化「仅看已标注」。直接打开某张未标注图片仍保留指定图片和全图列表，历史读取失败继续按未知处理。Release 全解决方案构建通过，0 警告、0 错误，未运行回归测试。
 
 NG 总览的日期旁和工具栏连续标注入口共用琥珀色描边播放图标。日期入口仍限定当天，工具栏入口仍覆盖当前页面的待办批次，已完成日期继续显示绿色勾选。
+
+客户端发布配置随包交付见[实施记录](superpowers/plans/2026-12-09-bundle-client-publishing-settings.md)。客户端发布生成部署用配置，自动更新保留已安装的配置。用户接手实际发布验证。现有发布记录及线上文件未修改。
 
 最新 NG 总览和报表复用 `Shared/Theme/ToolbarDatePicker.xaml`。总览支持弹出日历、键入日期和按 Enter 查询，保留昨天截止的默认近七天。工具栏采用「保留状态文字」方案，未标注仍是琥珀时钟。上方标题改为「NG统计」，悬停说明统计包含没有截图文件夹的记录，下方为当前机台可匹配截图目录的批次。SQL、统计接口和连续标注队列沿用原逻辑。回归测试仅在用户明确要求时执行。
 
@@ -25,6 +57,17 @@ NG 总览的日期旁和工具栏连续标注入口共用琥珀色描边播放�
 最新局部请求为修复 1920×1080 下标签区挤出备注文本框的问题。Shared/Annotations/AnnotationPanel.cs 不再固定占用九行：以表单滚动区实际 ViewportHeight 扣除其他字段的 DesiredSize，按整行缩放标签区，最多 288 DIP/九行、最少一行；窗口尺寸、字段高度、底部操作区和标签可见性变化均会重新计算。优先为备注及操作人留空间，极小窗口仍可整表滚动。不按物理分辨率硬编码，兼容系统缩放。此前固定九行规则已更新。
 
 ## 最新局部优化与发布前审查（2026-12-09，已完成）
+
+- 手册最新排版以用户当前保存的文档为准（封面已被用户改为“操作手册”，必须保留）：章节调整为1资源管理器功能、2标注（只看NG及完整标注窗口）、3报表、4更新。分别替换为用户新给的 d6c10bb6、5413308e、04c57c24、7f740d86 四图；报表仍为 ac080732。五图统一7.2英寸宽，保持原比例、完整显示、取消旧标注图裁切。现有正文和表格单元格原文逐项核对保留，只移动位置、拆分原功能表和调整标题/图注。7页，1500字符以内；原生Word刷新目录与页码并逐页检查。改前快照及保护清单在 artifacts/manual-20261209/before-order-and-new-screenshots-* 和 order-preservation-manifest.json，最终渲染 reordered-render。禁止用旧生成器重建覆盖用户更改，未提交/推送。
+
+- 手册最新局部补图：按用户新提供的 ac080732 标注报表截图，在文件/报表章节后新增独立报表展示页（第6页），发布章顺延第7页。共7页、1387非空字符、5张图；全部已有段落、用户补充以及两处现场目录均保留，仅调整后续图号与目录页码。第2/6/7页已复核，其余正文页渲染像素与此前一致。仅修改现有DOCX，未重跑旧全文生成器，未提交/推送。
+
+- 最新手册已按用户反馈补充整体界面：第3页用完整客户端/NG主窗图替代裁切总览；第5页新增资源管理器完整窗口（服务端栏、目录树、文件列表及状态栏）；保留标注和发布图，总计4张。现为6页、1363非空字符。用户已直接修改该Word，已识别并保留新增“勾选只看NG复选框”以及全部现有段落、两处路径说明。后续必须直接在现有DOCX局部修改，不可重跑旧构建器覆盖用户文字。修改前备份在 artifacts/manual-20261209/user-edited-before-overall.docx，最新渲染 complete-ui-render。除必要图注调整，已逐段核对用户文字无丢失；检查新图所在页及与上一轮渲染相同的其余页。未提交或推送。
+
+- 手册最新要求为“1500字以内、配少量截图”，并补充现场部署与更新目录。已覆盖同名 Word 为 6 页图文版，含封面、修订表、目录及图注共 1326 个非空字符，正文嵌入 3 张实际界面参考截图（总览、标注表单、发布窗口）。第6页明确部署根目录 `D:\RPASoftwares\FileTransfer`、服务端子目录 `FileTransfer.Server`、客户端更新包目录 `D:\RPASoftwares\FileTransfer\FileTransfer.Server\updates`（ZIP与manifest.json）。窗口截图工具重试及内核重置后仍报 native pipe unavailable，已告知用户，本次使用其此前提供的实际截图，不声称新截或最新版本；标注图采用 Word 原生裁切。原生 Word 更新目录及页码后逐页检查通过；最新新增目录不改变前5页。未再次提交或推送。
+
+- 本轮代码已本地提交为 `70ba04e`（完善连续标注与NG总览，统一发布说明并修复打包缓存），未推送。提交前 Release 全解决方案构建 0 警告/0 错误，独立审查未发现阻止提交的问题，未运行新一轮窗口测试。
+- 用户随后要求按其 Word 模板生成手册，并明确“简单介绍、10 页内”。已交付 `docs/manuals/文件互传与远程文件管理操作及点检手册_V1.0.docx`，最终 7 页；沿用模板标志页眉、页码、封面、修订表及字体，合并修订页与目录，内容仅含连接、NG 标注、文件／报表、更新发布、点检问题。通过隐藏 Word 实例刷新目录并导出，7 页逐页检查，页码对应、无表格截断；模板原文件哈希未变。该手册及本条交接为提交后的新增文档工作，未自动再次提交或推送。渲染等中间产物位于 `artifacts/manual-20261209`，非交付文件。
 
 - 本轮收尾：用户授权把当前功能改动提交为本地 Git 版本，然后按提供的 Word 模板编制操作/点检手册，未要求推送。提交前再次执行 Release 全解决方案构建，0 警告/0 错误；独立只读审查未发现阻止提交的实质问题。仍遵从此前不运行窗口测试的要求。实际提交哈希以 Git 最新记录为准；手册是提交后的单独交付，不自动再次提交。
 

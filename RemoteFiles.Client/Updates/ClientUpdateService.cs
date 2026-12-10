@@ -116,7 +116,7 @@ try {
     foreach ($source in [IO.Directory]::GetFiles($Staging, '*', 'AllDirectories')) {
         $relative = $source.Substring($Staging.Length + 1)
         $destination = Join-Path $Target $relative
-        if ($relative -eq 'logging.json' -and [IO.File]::Exists($destination)) { continue }
+        if ($relative -in @('logging.json', 'publishing.json') -and [IO.File]::Exists($destination)) { continue }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
         $backup = $null
         if ([IO.File]::Exists($destination)) {

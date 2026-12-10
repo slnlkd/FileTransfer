@@ -44,4 +44,9 @@
     <Compile Include="../Shared/Theme/ThemeLoader.cs" Link="Theme/ThemeLoader.cs" />
     <Compile Include="../Shared/Theme/ThemeManager.cs" Link="Theme/ThemeManager.cs" />
   </ItemGroup>
+
+  <Target Name="WriteClientPublishingSettings" AfterTargets="Publish">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\Local\Write-ClientPublishingSettings.ps1&quot; -PublishDirectory &quot;$(PublishDir)\.&quot;" />
+  </Target>
 </Project>

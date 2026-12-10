@@ -271,7 +271,7 @@
                                         local:ToolbarDatePicker.IsTextEditable="True" SelectedDateChanged="NgOverviewDate_Changed"
                                         PreviewKeyDown="NgOverviewDate_KeyDown"
                                         ToolTip="开始日期，格式 yyyy-MM-dd" />
-                            <Path Data="M2.5,8 H13.5 M10,4.5 L13.5,8 L10,11.5" Margin="0,0,6,0"
+                            <Path Data="M2.5,8 H13.5" Margin="0,0,6,0"
                                   Stroke="{DynamicResource MutedBrush}" Style="{StaticResource IconGlyph}" />
                             <DatePicker x:Name="NgEndDate" Width="108" Margin="0,0,6,0" Language="en-CA"
                                         AutomationProperties.Name="结束日期" Style="{StaticResource ToolbarDatePicker}"

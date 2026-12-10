@@ -141,6 +141,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-ng.ps1
 
 共享代码通过项目链接归入 `Infrastructure`、`Viewers`、`Annotations` 等分组，实体文件仍由 `Shared` 维护。`publishing.json` 保留在项目根目录；日志配置虽然显示在 `Settings` 下，构建及部署后仍位于程序同目录。智能体协作约定见 `AGENTS.md`，当前阶段与交接提示见 `docs/NEXT_AGENT.md`。
 
+客户端发布包在 `FileTransfer.Client.exe` 同目录自带 `publishing.json`，包含发布服务器和源码路径，默认关闭发布入口。发布人员在能访问该源码路径的电脑上把 `enabled` 改为 `true`，重启客户端即可显示「发布更新」。打包时从源码项目下的配置读取服务器列表，源码路径未填写时使用当前源码根目录。
+
 首次点击「发布更新」显示本地准备进度，生成版本号和发布说明，再执行 Release 构建、冒烟检查和打包。完成后打开发布窗口，上方显示固定的版本和说明，下方按名称和 IP 列出服务器。点击各台右侧的发布图标，确认后打开该台上传进度，完成时提示成功并返回列表。
 
 当前发布记录保存在 `artifacts/publish/current-release.json`，关闭窗口或重启客户端后再次点击「发布更新」，继续使用原来的版本、说明和更新包。窗口会核对各台服务器的版本、文件名和 SHA-256，内容一致时显示已发布图标。首次没有发布记录时会接续本地已有的最新有效更新包。只有点击「创建新版本」才重新构建，可以使用建议的下一个补丁版本，也可以输入 `2.2`，自动规范为 `2.2.0`。新版本必须高于本地和已读取的服务器版本；构建成功后才替换当前发布记录。各台服务器始终复用当前发布的同一个包。
@@ -180,7 +182,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Local\publish-update.ps1 -
 
 - 客户端必须解压到普通用户可写的目录（例如 `D:\Tools\FileTransfer.Client`），否则替换文件会失败。
 - 更新包只包含 `FileTransfer.Client` 发布目录内容，不包含服务端和 Transfer 程序。
-- 更新日志在客户端部署目录的 `Logs\update.log`。更新暂存在同目录下的 `Update\`，逐个替换程序文件并保留已有的 `logging.json` 和本地设置。
+- 更新日志在客户端部署目录的 `Logs\update.log`。更新暂存在同目录下的 `Update\`，逐个替换程序文件并保留已有的 `logging.json`、`publishing.json` 和本地设置。
 
 ## 自检
 
