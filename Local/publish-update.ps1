@@ -27,6 +27,18 @@ if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
 }
 $root = Split-Path -Parent $PSScriptRoot
 
+# Record the source used for this new package, so the next release can select its commit range.
+$releaseSourceCommit = ''
+$releaseSourceDirty = $true
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $releaseSourceCommit = (git -C $root rev-parse --verify HEAD 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $releaseSourceCommit -match '\A[0-9a-f]{40,64}\z') {
+        $releaseSourceStatus = git -C $root status --porcelain=v1 --untracked-files=all
+        if ($LASTEXITCODE -ne 0) { throw '无法核对发布源码状态' }
+        $releaseSourceDirty = -not [string]::IsNullOrWhiteSpace(($releaseSourceStatus | Out-String))
+    } else { $releaseSourceCommit = '' }
+}
+
 # 交付目录：只放 manifest.json 和 zip，避免把 publish 构建产物一起拷到服务端。
 $output = Join-Path $root "artifacts\updates\$Version"
 if (Test-Path -LiteralPath $output) { throw "发布目录已存在：$output" }
@@ -64,6 +76,8 @@ $manifest = @{
     file    = $zipName
     sha256  = $hash
     notes   = $Notes
+    sourceCommit = $releaseSourceCommit
+    sourceDirty  = $releaseSourceDirty
 } | ConvertTo-Json
 # 显式写成无 BOM 的 UTF-8，避免不同 PowerShell 版本的编码差异。
 [IO.Directory]::CreateDirectory((Split-Path -Parent $output)) | Out-Null
