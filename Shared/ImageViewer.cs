@@ -557,8 +557,8 @@ public sealed class ImageViewer : Window
         Grid.SetColumn(zoomControls, 2);
         Grid.SetColumn(continuousBar.StatusView, 1);
         statusGrid.Children.Add(continuousBar.StatusView);
-        // 连续模式把坐标位置让给批次提示，图片格式、尺寸、大小和缩放入口仍保留。
-        pixelPosition.Visibility = Visibility.Collapsed;
+        pixelPosition.Width = double.NaN;
+        infoPanel.Children.Add(ImageViewerChrome.CreateInfoSeparator(this));
         session.PropertyChanged += ContinuousSessionChanged;
         RefreshContinuousChrome();
     }

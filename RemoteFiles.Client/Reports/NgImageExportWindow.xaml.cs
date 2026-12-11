@@ -81,6 +81,7 @@ public partial class NgImageExportWindow : Window
     private void FilterChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized || closed || resettingFilters || operation is not null) return;
+        if (string.IsNullOrWhiteSpace(RecipeNo.Text)) ExcludeRecipeButton.IsChecked = false;
         queryVersion++;
         resultsCurrent = false;
         queryRequest?.Cancel();
@@ -116,6 +117,7 @@ public partial class NgImageExportWindow : Window
             EquipmentType.SelectedIndex = 0;
             EquipmentNo.Clear();
             RecipeNo.Clear();
+            ExcludeRecipeButton.IsChecked = false;
         }
         finally { resettingFilters = false; }
         await QueryAsync();
@@ -167,7 +169,8 @@ public partial class NgImageExportWindow : Window
             {
                 if (IsCurrent() && !token.IsCancellationRequested) OperationStatus.Text = $"正在查询 · {count:N0}";
             });
-            await model.QueryAsync(new(start, end, type, EquipmentNo.Text, RecipeNo.Text), progress, token);
+            await model.QueryAsync(new(start, end, type, EquipmentNo.Text, RecipeNo.Text), progress, token,
+                ExcludeRecipeButton.IsChecked == true);
             token.ThrowIfCancellationRequested();
             if (!IsCurrent()) return;
             ShowStatistics();
@@ -246,12 +249,13 @@ public partial class NgImageExportWindow : Window
             {
                 { Cancelled: true } => "已取消",
                 { Issues.Length: > 0 } => "导出结束，有未完成项",
-                { Saved: 0 } => "没有可导出的图片",
+                { Saved: 0, Skipped: 0 } => "没有可导出的图片",
                 _ => "导出完成"
             };
             string summary = $"{state} · 已保存 {result.Saved:N0} 张";
+            if (result.Skipped > 0) summary += $" · 相同图片已跳过 {result.Skipped:N0} 张";
             OperationStatus.Text = result.Failed > 0 ? $"{summary} · 下载失败 {result.Failed:N0} 张" : summary;
-            if (result.Saved > 0)
+            if (result.Saved > 0 || result.Skipped > 0)
             {
                 exportedDirectory = directory;
                 OpenDirectoryLink.ToolTip = directory;
@@ -375,6 +379,7 @@ public partial class NgImageExportWindow : Window
         bool hasDirectory = DestinationBox.Text.Length > 0;
         bool hasBatches = model.BatchCount > 0;
         Filters.IsEnabled = idle;
+        ExcludeRecipeButton.IsEnabled = idle && !string.IsNullOrWhiteSpace(RecipeNo.Text);
         ChooseDirectoryButton.IsEnabled = idle && !querying;
         ExportButton.IsEnabled = idle && !querying && resultsCurrent && !connectionToken.IsCancellationRequested && hasDirectory && hasBatches;
         string exportHint = (idle, hasDirectory, hasBatches) switch

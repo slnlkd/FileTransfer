@@ -30,7 +30,7 @@ internal static partial class RemoteWindowChecks
             case "batch-identity": await CheckBatchIdentityAsync(temp); break;
             case "file-operations": await FileOperationChecks.RunAsync(temp); break;
             case "client-services": await ClientServiceChecks.RunAsync(temp); break;
-            case "ng-export": await NgImageExportWindowChecks.RunAsync(); break;
+            case "ng-export": await NgImageExportChecks.RunAsync(temp); await NgImageExportWindowChecks.RunAsync(); break;
             case "report-state": await ReportViewModelChecks.RunAsync(); break;
             case "viewer-state": await ViewerStateChecks.RunAsync(); break;
             case "ng-overview": await NgOverviewViewChecks.RunAsync(); break;
@@ -58,6 +58,7 @@ internal static partial class RemoteWindowChecks
         await NgProgressStateChecks.RunAsync();
         await FileOperationChecks.RunAsync(temp);
         await ClientServiceChecks.RunAsync(temp);
+        await NgImageExportChecks.RunAsync(temp);
         await NgImageExportWindowChecks.RunAsync();
         await ReportViewModelChecks.RunAsync();
         await ViewerStateChecks.RunAsync();

@@ -2,13 +2,14 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using Transfer.Core.Remote;
 
 namespace RemoteFiles.Client;
 
 internal sealed record NgExportProgress(string Stage, string Detail, int Completed = 0, int? Total = null);
 internal sealed record NgExportIssue(string Kind, string Source, string Target, string Message);
-internal sealed record NgExportResult(int Saved, int Failed, int Total, bool Cancelled, NgExportIssue[] Issues);
+internal sealed record NgExportResult(int Saved, int Failed, int Total, bool Cancelled, NgExportIssue[] Issues, int Skipped = 0);
 internal sealed record NgExportCount(string Label, int Count);
 
 internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
@@ -39,7 +40,7 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
         ModelCounts = SourceCounts = [];
     }
 
-    public async Task QueryAsync(NgImageExportFilter filter, IProgress<int> progress, CancellationToken ct)
+    public async Task QueryAsync(NgImageExportFilter filter, IProgress<int> progress, CancellationToken ct, bool excludeRecipe = false)
     {
         filter = filter.Normalize();
         // Older export servers treat RecipeNo as an exact match.
@@ -47,18 +48,18 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
         ct.ThrowIfCancellationRequested();
         groupByRecipe = filter.RecipeNo.Length > 0;
         var matchingRows = groupByRecipe
-            ? rows.Where(row => row.RecipeNo.Contains(filter.RecipeNo, StringComparison.OrdinalIgnoreCase))
+            ? rows.Where(row => row.RecipeNo.Contains(filter.RecipeNo, StringComparison.OrdinalIgnoreCase) != excludeRecipe)
             : rows;
         sources = matchingRows.GroupBy(row => HostKey(row.ServerName), StringComparer.OrdinalIgnoreCase)
             .Select(group => new SourceBatches(group.Key, group.Key.Length == 0 ? "未填写服务器" : group.First().ServerName.Trim(),
                 group.GroupBy(row => (row.Date.Date, row.EquipmentNo.ToUpperInvariant(), row.Batch.ToUpperInvariant()))
                     .Select(batch => new BatchSelection(batch.First().BatchKey,
-                        batch.Select(row => row.RecipeNo.Trim()).Where(recipe => recipe.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()))
+                        batch.Select(row => row.RecipeNo.Trim()).Where(recipe => recipe.Length > 0 || excludeRecipe).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()))
                     .ToArray()))
             .ToArray();
         var batches = sources.SelectMany(source => source.Batches).ToArray();
         RecipeCount = groupByRecipe
-            ? batches.SelectMany(item => item.Recipes).Distinct(StringComparer.OrdinalIgnoreCase).Count()
+            ? batches.SelectMany(item => item.Recipes).Where(recipe => recipe.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count()
             : null;
         var modelCounts = batches.GroupBy(item => item.Batch.EquipmentType, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
@@ -75,7 +76,7 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
         string root = Path.GetFullPath(directory);
         var downloads = new List<Download>();
         var issues = new List<NgExportIssue>();
-        int saved = 0, failed = 0, processed = 0;
+        int saved = 0, failed = 0, processed = 0, skipped = 0;
         bool cancelled = false;
         try
         {
@@ -132,16 +133,19 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
                         issues.Add(new("无匹配图片", source, target, "没有符合命名和倍数规则的 AI 图片"));
                     if (manifest.SkippedMagnification > 0)
                         issues.Add(new("倍数不明", source, target, $"跳过 {manifest.SkippedMagnification} 张无高低倍后缀的图片"));
-                    if (groupByRecipe)
+                    if (groupByRecipe && selection.Recipes.Length > 0)
                     {
                         foreach (string recipe in selection.Recipes)
-                            downloads.AddRange(manifest.Files.Select(file => new Download(source, client, batch, file, recipe)));
+                            downloads.AddRange(manifest.Files.Select(file => new Download(source, client, batch, file, recipe.Length > 0 ? recipe : null)));
                     }
                     else
                         downloads.AddRange(manifest.Files.Select(file => new Download(source, client, batch, file, null)));
                 }
             }
 
+            downloads = downloads.DistinctBy(item =>
+                $"{HostKey(item.Client.Host)}:{item.Client.Port}\n{item.File.Path.Replace('\\', '/')}\n{item.Recipe}",
+                StringComparer.OrdinalIgnoreCase).ToList();
             var offline = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var download in downloads)
             {
@@ -156,12 +160,27 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
                 {
                     try
                     {
-                        string destination = FindDestination(root, download);
-                        using var transfer = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        var timeout = new DownloadTimeout(transfer);
-                        timeout.Report(0);
-                        await download.Client.DownloadFileAsync(download.File.Path, destination, timeout, transfer.Token);
-                        saved++;
+                        string directoryPath = DestinationDirectory(root, download);
+                        string name = SafeName(download.File.Name);
+                        string temporary = Path.Combine(directoryPath, $".ng-export-{Guid.NewGuid():N}.tmp");
+                        try
+                        {
+                            using var transfer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            var timeout = new DownloadTimeout(transfer);
+                            timeout.Report(0);
+                            await download.Client.DownloadFileAsync(download.File.Path, temporary, timeout, transfer.Token);
+                            ct.ThrowIfCancellationRequested();
+                            CheckDirectory(directoryPath);
+                            string? destination = await FindDestinationAsync(directoryPath, name, temporary, ct);
+                            ct.ThrowIfCancellationRequested();
+                            if (destination is null) skipped++;
+                            else
+                            {
+                                File.Move(temporary, destination);
+                                saved++;
+                            }
+                        }
+                        finally { if (File.Exists(temporary)) File.Delete(temporary); }
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested && IsConnectionFailure(ex))
                     {
@@ -188,7 +207,7 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
         {
             cancelled = true;
         }
-        return new(saved, failed, downloads.Count, cancelled, issues.ToArray());
+        return new(saved, failed, downloads.Count, cancelled, issues.ToArray(), skipped);
     }
 
     private RemoteFileClient? FindSource(string server)
@@ -217,7 +236,7 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
             is SocketError.ConnectionRefused or SocketError.HostUnreachable or SocketError.NetworkUnreachable
                 or SocketError.HostNotFound or SocketError.NetworkDown or SocketError.AddressNotAvailable;
 
-    private static string FindDestination(string root, Download download)
+    private static string DestinationDirectory(string root, Download download)
     {
         var batch = download.Batch;
         if (download.File.Magnification is not ("高倍" or "低倍"))
@@ -235,9 +254,41 @@ internal sealed class NgImageExportViewModel(RemoteFileClient queryClient,
             CheckDirectory(directory);
         }
 
-        string name = SafeName(download.File.Name);
+        return directory;
+    }
+
+    private static async Task<string?> FindDestinationAsync(string directory, string name, string temporary, CancellationToken ct)
+    {
         string stem = Path.GetFileNameWithoutExtension(name);
         string extension = Path.GetExtension(name);
+        long length = new FileInfo(temporary).Length;
+        byte[]? hash = null;
+        // Scan the whole collision family: a previous numbered copy may remain after a gap.
+        // Keep distinct source names and Recipe directories independent.
+        foreach (string existing in Directory.EnumerateFiles(directory))
+        {
+            ct.ThrowIfCancellationRequested();
+            string existingName = Path.GetFileName(existing);
+            if (!existingName.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Path.GetExtension(existingName).Equals(extension, StringComparison.OrdinalIgnoreCase)) continue;
+                string existingStem = Path.GetFileNameWithoutExtension(existingName);
+                if (!existingStem.StartsWith(stem + "_", StringComparison.OrdinalIgnoreCase)
+                    || !int.TryParse(existingStem.AsSpan(stem.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int suffix)
+                    || suffix < 2) continue;
+            }
+            if ((File.GetAttributes(existing) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("导出目录中的同名文件不能是链接");
+            if (new FileInfo(existing).Length != length) continue;
+            if (hash is null)
+            {
+                await using var input = File.OpenRead(temporary);
+                hash = await SHA256.HashDataAsync(input, ct);
+            }
+            await using var candidate = File.OpenRead(existing);
+            byte[] candidateHash = await SHA256.HashDataAsync(candidate, ct);
+            if (hash.AsSpan().SequenceEqual(candidateHash)) return null;
+        }
         string destination = Path.Combine(directory, name);
         for (int suffix = 2; File.Exists(destination) || Directory.Exists(destination); suffix++)
             destination = Path.Combine(directory, $"{stem}_{suffix}{extension}");

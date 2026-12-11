@@ -56,10 +56,36 @@ internal static class NgImageExportWindowChecks
             var initial = await Receive();
             await Finish(initial, 3);
             await Wait(() => Total() == "3" && !Part<Button>("CancelButton").IsVisible);
+            var excludeRecipe = window.FindName("ExcludeRecipeButton") as CheckBox
+                ?? throw new Exception("RecipeNo 必须提供反向筛选图标开关");
+            if (excludeRecipe.IsEnabled || excludeRecipe.IsChecked == true)
+                throw new Exception("RecipeNo 为空时不能启用反向筛选");
             Part<TextBox>("DestinationBox").Text = Path.GetTempPath();
             // Selecting a folder normally calls UpdateButtons after assigning the path.
             window.GetType().GetMethod("UpdateButtons", flags)!.Invoke(window, null);
             if (!CanExport()) throw new Exception("初次查询成功后应允许导出");
+
+            string previousStatus = Part<TextBlock>("OperationStatus").Text;
+            Part<TextBlock>("OperationStatus").Text = "正在导出";
+            Part<TextBlock>("OperationStatus").Tag = "测试来源 · 当前图片.jpg";
+            var field = Part<Border>("OperationField");
+            var tooltip = field.ToolTip as ToolTip ?? new ToolTip { Content = field.ToolTip };
+            tooltip.PlacementTarget = field;
+            tooltip.IsOpen = true;
+            try
+            {
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                string text = ((TextBlock)tooltip.Content).Text;
+                if (!text.Contains("正在导出") || !text.Contains("当前图片.jpg") || !text.Contains(Path.GetTempPath()))
+                    throw new Exception("NG 导出状态悬停必须显示状态、当前图片及目录，不能出现空白小条：" + text);
+                Part<TextBlock>("OperationStatus").Tag = "测试来源 · 下一张图片.jpg";
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if (!((TextBlock)tooltip.Content).Text.Contains("下一张图片.jpg"))
+                    throw new Exception("悬停打开期间应继续更新当前图片");
+            }
+            finally { tooltip.IsOpen = false; }
+            Part<TextBlock>("OperationStatus").Text = previousStatus;
+            Part<TextBlock>("OperationStatus").Tag = "";
 
             Part<TextBox>("EquipmentNo").Text = "E";
             await Task.Delay(120);
@@ -99,6 +125,15 @@ internal static class NgImageExportWindowChecks
             await Task.Delay(650);
             if (listener.Pending()) throw new Exception("Enter 查询后不能再触发防抖重复请求");
 
+            if (!excludeRecipe.IsEnabled) throw new Exception("Recipe 有内容时应允许切换反向筛选");
+            excludeRecipe.IsChecked = true;
+            excludeRecipe.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            var excluded = await Receive();
+            if (CanExport() || Total() != "4") throw new Exception("切换模式应保留旧统计并禁用导出，直到新结果返回");
+            await Finish(excluded, 2);
+            await Wait(() => Total() == "0" && !Part<Button>("CancelButton").IsVisible);
+            if (CanExport()) throw new Exception("反向筛选后不应导出被排除的 Recipe");
+
             string directory = Part<TextBox>("DestinationBox").Text;
             Click("ResetButton");
             var reset = await Receive();
@@ -106,6 +141,8 @@ internal static class NgImageExportWindowChecks
                 || reset.Filter.EquipmentType.Length != 0 || reset.Filter.EquipmentNo.Length != 0 || reset.Filter.RecipeNo.Length != 0
                 || Part<TextBox>("DestinationBox").Text != directory)
                 throw new Exception("重置应恢复昨天与空筛选，并保留导出目录");
+            if (excludeRecipe.IsChecked == true || excludeRecipe.IsEnabled)
+                throw new Exception("重置必须关闭反向模式，空 Recipe 时开关应禁用");
             await Finish(reset, 1);
             await Wait(() => Total() == "1" && CanExport());
             await Task.Delay(650);

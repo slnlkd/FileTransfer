@@ -262,12 +262,56 @@
             <StackPanel Grid.Column="4" Style="{StaticResource FilterField}">
                 <Label Content="RecipeNo" Target="{Binding ElementName=RecipeNo}" Style="{StaticResource FilterLabel}"/>
                 <Grid>
-                    <TextBox x:Name="RecipeNo" Style="{DynamicResource ToolbarTextInput}" Padding="8,3,29,3"
+                    <TextBox x:Name="RecipeNo" Style="{DynamicResource ToolbarTextInput}" Padding="8,3,51,3"
                              TextChanged="FilterChanged" KeyDown="Filter_KeyDown" ToolTip="输入 RecipeNo 的任意一部分"/>
                     <Button Style="{StaticResource ClearFilterButton}" Tag="{Binding ElementName=RecipeNo}"
+                            Margin="0,0,26,0"
                             Click="ClearFilter_Click" ToolTip="清除 RecipeNo" AutomationProperties.Name="清除 RecipeNo">
-                        <Path Data="{StaticResource IconCloseGeometry}" Style="{StaticResource SmallIconGlyph}" Width="9" Height="9"/>
+                        <Path Data="{StaticResource IconCloseGeometry}" Style="{StaticResource SmallIconGlyph}" Width="7" Height="7"/>
                     </Button>
+                    <CheckBox x:Name="ExcludeRecipeButton" Click="FilterChanged" IsEnabled="False"
+                              ToolTipService.ShowOnDisabled="True" ToolTip="排除匹配的 RecipeNo"
+                              AutomationProperties.Name="排除匹配的 RecipeNo">
+                        <CheckBox.Style>
+                            <Style TargetType="CheckBox">
+                                <Setter Property="Width" Value="22"/>
+                                <Setter Property="Height" Value="22"/>
+                                <Setter Property="Margin" Value="0,0,4,0"/>
+                                <Setter Property="HorizontalAlignment" Value="Right"/>
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisualStyle}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="CheckBox">
+                                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="1" CornerRadius="{DynamicResource ControlCornerRadius}">
+                                                <Path Data="M2,5 H12 M2,9 H12 M10,2 L4,12" Width="10" Height="10" Stretch="Uniform"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource AnnotationActionBrush}"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource AnnotationActionBrush}"/>
+                                        <Setter Property="Background" Value="{DynamicResource HeaderBrush}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter Property="Opacity" Value="0.45"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </CheckBox.Style>
+                    </CheckBox>
                 </Grid>
             </StackPanel>
             <Button x:Name="ResetButton" Grid.Column="5" VerticalAlignment="Bottom" Click="Reset_Click" Margin="0,0,6,0"
@@ -351,8 +395,18 @@
                             </Style.Triggers>
                         </Style>
                     </Grid.Style>
-                    <TextBox x:Name="DestinationBox" IsReadOnly="True" VerticalAlignment="Center" Style="{DynamicResource ToolbarTextInput}"
-                             AutomationProperties.Name="本地导出目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    <TextBox x:Name="DestinationBox" IsReadOnly="True" VerticalAlignment="Center"
+                             AutomationProperties.Name="本地导出目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
+                        <TextBox.Style>
+                            <Style TargetType="TextBox" BasedOn="{StaticResource ToolbarTextInput}">
+                                <Style.Triggers>
+                                    <Trigger Property="Text" Value="">
+                                        <Setter Property="ToolTipService.IsEnabled" Value="False"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBox.Style>
+                    </TextBox>
                     <TextBlock Text="请选择导出目录" Margin="9,0,0,0" VerticalAlignment="Center"
                                IsHitTestVisible="False"
                                Foreground="{DynamicResource MutedBrush}">
@@ -371,16 +425,18 @@
                   <Border x:Name="OperationField" Height="30" Padding="8,0" VerticalAlignment="Center"
                           Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource HairlineBrush}"
                           BorderThickness="1" CornerRadius="{DynamicResource ControlCornerRadius}">
+                    <AutomationProperties.HelpText>
+                        <MultiBinding StringFormat="{}{0}&#10;{1}&#10;{2}">
+                            <Binding ElementName="OperationStatus" Path="Text"/>
+                            <Binding ElementName="OperationStatus" Path="Tag"/>
+                            <Binding ElementName="DestinationBox" Path="Text"/>
+                        </MultiBinding>
+                    </AutomationProperties.HelpText>
                     <Border.ToolTip>
-                        <TextBlock TextWrapping="Wrap" MaxWidth="600">
-                            <TextBlock.Text>
-                                <MultiBinding StringFormat="{}{0}&#10;{1}&#10;{2}">
-                                    <Binding ElementName="OperationStatus" Path="Text"/>
-                                    <Binding ElementName="OperationStatus" Path="Tag"/>
-                                    <Binding ElementName="DestinationBox" Path="Text"/>
-                                </MultiBinding>
-                            </TextBlock.Text>
-                        </TextBlock>
+                      <ToolTip>
+                        <TextBlock TextWrapping="Wrap" MaxWidth="600"
+                                   Text="{Binding PlacementTarget.(AutomationProperties.HelpText), RelativeSource={RelativeSource AncestorType=ToolTip}}"/>
+                      </ToolTip>
                     </Border.ToolTip>
                     <Border.Style>
                       <Style TargetType="Border">

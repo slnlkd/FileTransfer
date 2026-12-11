@@ -1,8 +1,48 @@
 # 下一个智能体交接
 
-最后更新：2026-12-10。本轮 NG 图片导出、紧凑四机型统计、原位流光进度、自动筛选及重置、标注状态颜色统一和发布摘要修复已完成，用户明确授权本地 Git 提交，随后自行发布客户端。提交前基线 main `55ad29d`；本轮不推送、不修改线上。当前发布记录仍指向不可覆盖的 2.2.9 包，发布需“创建新版本”，按现有版本目录下一版为 2.2.10。先读根目录 [AGENTS.md](../AGENTS.md)、本文、[图片导出计划](superpowers/plans/2026-12-10-ng-image-export.md)及[自动查询计划](superpowers/plans/2026-12-10-ng-export-auto-query.md)，再核对实际 Git 状态。第五、八、九阶段已完成，第六、七阶段仍跳过；本轮不是新一轮通用架构拆分。
+## Git 检查点（2026-12-11）
 
-## 用户目标与本轮授权
+- 用户已授权将当前功能改动提交为一个本地 Git 版本，包含 NG 导出去重及空白提示修复、RecipeNo 反向筛选与图标尺寸、连续标注像素坐标及分隔线，以及对应回归与交接。未授权推送或发布。下方各迭代的“未提交”描述是实施时的历史状态，当前提交以 Git 日志为准。
+- 提交前重新执行 Release 全解决方案构建通过，0 警告、0 错误（`artifacts/git-checkpoint-20261211-build.log`）。此前 RecipeNo 最终 ng-export 专项通过，此后代码仅缩小两个图标并已构建通过；本次提交操作未重跑窗口回归。现场白底问题仍仅分析、未修复。配置及 artifacts 不纳入提交。
+
+## 最新功能（2026-12-11）：RecipeNo 反向筛选
+
+- 用户后续要求缩小 RecipeNo 内的两个符号，清除图标由 9 改为 7 DIP，`≠` 图标由 13 改为 10 DIP，保留 22 DIP 点击区域。Release 全解决方案构建通过，0 警告/0 错误（`artifacts/recipe-icons-size-build.log`），未运行本次窗口专项，未发布。
+- 用户确认并授权实施 RecipeNo 输入框内的 `≠` 图标开关。灰色默认包含匹配，选中使用 AnnotationActionBrush 琥珀色并排除包含输入内容的记录，忽略大小写、自动查询；空白输入禁用并清除选中，重置关闭模式。清除按钮和开关并排，不增加布局行。
+- 窗口向 ViewModel.QueryAsync 传入可选 excludeRecipe 参数，仍在客户端筛选后按原批次身份去重，无服务端/SQL/协议修改。空 Recipe 在反向筛选中保留，仅有空 Recipe 的批次导出至原无 Recipe 目录，避免漏图。计划及结果见 [实施记录](superpowers/plans/2026-12-11-recipe-exclusion.md)。
+- 独立审查指出同批混合空 Recipe 与 R2 时也应保留无 Recipe 目录，已补充红灯用例并修复：反向模式保留空 Recipe 标记，导出时映射为原目录，不计入非空 Recipe 名称数。最终构建和专项已在该修复后重新执行通过。
+- 实际验证：先观察缺失开关失败（`artifacts/recipe-exclusion-red.log`），随后 Release 全解决方案构建通过，0 警告/0 错误（`artifacts/recipe-exclusion-build.log`），ng-export 专项退出 0（`artifacts/recipe-exclusion-window.log`）。覆盖客户端正反匹配、大小写、空白、多 Recipe 同批、实际导出文件，以及窗口切换查询与重置。未验证现场 Oracle 数据；未生成新包、提交、推送或发布，保留此前未提交更改。
+
+## 最新排查（2026-12-11）：标注窗口大片白底与控件缺失
+
+- 本轮用户仅要求分析截图，未授权修复或发布。截图中主图、下拉选择、备注标签及底部状态栏可见，但窗口大面积白底，左侧列表文字、右侧信息卡及下方表单等未显示。
+- 用户补充：现场版本 2.2.11、屏幕 1920×1080，正常打开即异常，没有最大化操作。系统缩放比例、是否每次发生及重开/手动调整尺寸能否恢复尚未确认。本地存在 2.2.11 发布清单及 ZIP，本轮仅检查清单，未核对包内代码或现场 DLL。当前源码首次打开按 WorkArea 的 90% 计算尺寸、上限 1440×900 DIP，未发现首次打开主动变白的逻辑；不能据物理分辨率直接认定 DPI 无关。
+- 静态核对：`ImageViewer.UseDarkTheme` 加载局部深色资源，构造函数显式设置深色 Background；左侧 ImageAnnotationSidebar、右侧 AnnotationPanel 及信息卡分别设置背景。ThemeManager 仅处理资源和原生标题栏，没有找到将该窗口整体改白的路径。本轮 ImageViewer 未提交差异仅为连续模式底部坐标与分隔线，不能解释截图中跨区域缺失。
+- 当前优先假设为局部绘制/合成异常，现场旧版本或不同构建也需核对；尚未复现，不能认定显卡、DPI 或远程桌面为根因。普通备注高度不足无法单独解释顶部和左栏同时消失。待用户补充实际运行版本、触发动作、还原/重开是否恢复及显示环境；必要时以独立测试客户端的软件渲染对照定位，不先修改全局注册表或正式程序。
+- 本轮仅检查截图、源码、Git 差异及官方 WPF 排障资料，更新本交接；未修改业务代码、未运行构建/窗口测试、未操作运行中程序或线上文件。
+
+## 最新局部修复（2026-12-11）：空目录悬停
+
+- 用户截图中 NG 导出窗口底部仍有空白小提示。`DestinationBox.ToolTip` 直接绑定空的 Text，仍会创建空字符串提示；已在目录框样式中按 Text 为空禁用 ToolTipService，填写路径后自动恢复提示，保留既有状态提示修复。
+- Release 全解决方案构建通过，0 警告、0 错误（`artifacts/ng-export-empty-directory-tooltip-build.log`）；`--suite ng-export` 专项退出 0（`artifacts/ng-export-empty-directory-tooltip-window.log`），包含去重、查询及已有状态提示检查。专项未模拟鼠标悬停空目录框，不作为该现场视觉已确认的证据。未提交、推送或发布。
+
+## 最新局部修复（2026-12-11）：连续标注像素坐标
+
+- 后续按用户截图收紧坐标与进度间距：连续模式坐标改为内容自适应宽度，尾部复用其他信息项的 1 DIP 竖线及左右 8 DIP 间距，移除进度本身额外的 10 DIP 左边距。Release 全解决方案构建通过，0 警告、0 错误（`artifacts/continuous-pixel-spacing-build.log`）；未运行窗口回归、未发布。
+- 用户反馈连续标注左下角像素坐标消失。根因是 `Shared/ImageViewer.cs` 的 `EnableContinuousAnnotation` 显式折叠 `pixelPosition`，为批次提示让位；已移除该隐藏逻辑，复用普通模式的坐标显示及鼠标更新，保留原状态栏中的连续进度和缩放控件。
+- 实际验证：Release 全解决方案构建通过，0 警告、0 错误（`artifacts/continuous-pixel-build.log`）；未运行窗口回归或验证现场运行程序。未提交、推送或发布，已有程序需加载新构建后才有本次修改。保留此前 NG 导出未提交更改。
+
+最后更新：2026-12-10。本轮修复 NG 导出重复图片、重复导出计数及状态悬停空白小条，已完成本地验证，尚未提交、推送或发布。当前本地发布指针实查为 2.2.10，不能覆盖已有同版本包。先读根目录 [AGENTS.md](../AGENTS.md)、本文和[图片导出计划](superpowers/plans/2026-12-10-ng-image-export.md)，再核对实际 Git 状态。下方旧迭代中的发布版本、授权和验证记录不代表本轮状态。
+
+## 最新修复：NG 导出去重与悬停
+
+- 用户随后要求测试客户端，已生成独立自包含目录 `%LOCALAPPDATA%/RPAFileTransfer-NG-Test-20261210-dedup`，入口 `FileTransfer.Client.exe`。测试构建参数为 `2.2.11-dedup-test`、程序集 `2.2.11.0`，不修改源码 Version 或正式发布记录。publish 退出 0（`artifacts/ng-export-dedup-test-publish.log`），408 个文件约 141.3 MiB，发布 DLL 与本次 win-x64 构建哈希一致；服务器配置保留、发布入口关闭，EXE/DLL 未见低完整性标签。本地源配置和 2.2.10 发布指针哈希未变。未启动测试客户端、未覆盖已有程序，待用户测试。
+- 用户目录 `D:/NG/20261209_616/高倍` 实查 1869 个文件、926 种 SHA-256 内容，多出 943 份副本；示例原文件及 `_2` 完全一致。旧逻辑遇同名就加序号。客户端现规范化来源下载项，并先下载到暂存文件，对原名及序号文件比较长度和 SHA-256；相同跳过、不同保留序号，不覆盖已有文件。序号空缺仍可识别已有内容，Recipe 目录独立；结果显示保存数与相同图片跳过数，全部跳过也保留打开目录入口。
+- 红框小条已在真实 WPF 弹出层复现为空白 ToolTip（宽约 14.67 DIP）。原因是提示内容在弹出层直接用 ElementName 引用窗口控件。现于状态框的 AutomationProperties.HelpText 内组装状态、当前图片和目录，通过显式 ToolTip 的 PlacementTarget 读取；专项确认弹出及换图时文案正常更新。
+- 本轮最终验证：Release 全解决方案构建 0 警告/0 错误（`artifacts/ng-export-dedup-build.log`）；完整冒烟 225 项通过（`artifacts/ng-export-dedup-smoke.log`）；ng-export 专项通过（`artifacts/ng-export-dedup-green.log`）；完整 WPF 回归退出 0（`artifacts/ng-export-dedup-windows.log`）。先观察内容去重失败及空白悬停失败，再修复通过。新增 `Transfer.WindowTests/NgImageExportChecks.cs` 使用本地真实 TCP 服务覆盖同名同内容、同名异图、重复导出、序号空缺、Recipe 隔离、开始下载前取消和暂存清理；不能宣称该新增用例覆盖了传输或哈希计算中途取消。只读审查未发现确定缺陷，未验证本轮真实 Oracle/三台服务器现场导出。
+- 未删除、移动或改写上述用户导出目录的图片，旧重复副本仍在。仅客户端修复，服务端协议、部署包、版本及发布记录未变，当前运行程序不会自动获得源码修复。没有本轮提交、推送、发布或终止用户程序的授权。
+
+## 此前迭代记录（历史状态与授权）
 
 2026-12-10 提交前收尾：用户授权将本轮全部更改提交 Git，发布客户端由用户执行。独立只读审查未发现确定阻断缺陷。Release 全解决方案构建通过（0 警告/0 错误，`artifacts/ng-export-precommit-build.log`），完整冒烟 225 项通过（`artifacts/ng-export-precommit-smoke.log`），完整 WPF 回归最终退出 0（`artifacts/ng-export-precommit-windows-final.log`，包含新增 ng-export 专项）。完整窗口首跑在 AnnotationWindowChecks:575 的旧圆点模板断言失败，已按此前 HEAD 中实际时钟/勾 Path 图标修正断言，不改 UI，保留批次卡片状态检查；日志 `artifacts/ng-export-precommit-windows.log`。真实 Oracle、跨来源清单/下载、Recipe 路径及导出取消仍不能宣称已通过现场验证。发布草稿改为匹配 2.2.10 并更新最终功能描述；干净 Git 状态下现有发布逻辑仍回退最近提交标题，发布窗口应核对说明。不更改源码版本、已有 ZIP、manifest 或发布指针，不入库本地配置和 artifacts。
 

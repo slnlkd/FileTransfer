@@ -12,7 +12,7 @@ internal sealed class ContinuousAnnotationBar
 {
     private readonly TextBlock titleBatch = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock progress = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
-        TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(10, 0, 0, 0) };
+        TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button skip, retry;
     private readonly Geometry completedGeometry, remainingGeometry;
     public FrameworkElement StatusView { get; }
