@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageLoader = RemoteClient::RemoteFiles.Desktop.ImageLoadingService;
+using ImageReads = RemoteClient::RemoteFiles.Desktop.ImageReadCache;
 using NavigationState = RemoteClient::RemoteFiles.Desktop.ImageNavigationState;
 using OperationState = RemoteClient::RemoteFiles.Desktop.BrowserOperationState;
 using RemoteEntry = Transfer.Core.Remote.RemoteEntry;
@@ -27,6 +28,20 @@ internal static class ViewerStateChecks
 
         var bitmap = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
         bitmap.Freeze();
+        await CheckImageReadsAsync();
+        using (var limited = new ThumbnailService((_, _) => Task.FromResult(new byte[1]), _ => bitmap, capacity: 2))
+        {
+            BitmapSource? bound = bitmap;
+            limited.SetCached("a", bitmap);
+            limited.SetCached("b", bitmap, () => bound = null);
+            limited.TryGetCached("a", out _);
+            limited.SetCached("c", bitmap);
+            Check(bound is null && !limited.TryGetCached("b", out _) && limited.TryGetCached("a", out _), "缩略图淘汰应同步释放列表项");
+            Check(limited.TryBeginLoad("b") && await limited.LoadAsync("b") != null, "淘汰后可按需重载");
+        }
+        var big = BitmapSource.Create(512, 384, 96, 96, PixelFormats.Bgra32, null, new byte[512 * 384 * 4], 512 * 4);
+        var small = ThumbnailService.CreateThumb(big);
+        Check(small.IsFrozen && small is not TransformedBitmap && small.PixelWidth == 160 && small.PixelHeight == 120, "缩略图应脱离大图");
         int reads = 0;
         using var cache = new ImageLoader((_, _) => { reads++; return Task.FromResult(new byte[1]); }, _ => bitmap, 32);
         await cache.GetAsync("A"); await cache.GetAsync("B"); await cache.GetAsync("A"); await cache.GetAsync("C");
@@ -125,6 +140,52 @@ internal static class ViewerStateChecks
             Check(await service.LoadAsync("closed.png") is null, "关窗后直接加载应安全返回");
         }
         Console.WriteLine("通过：缩略图活动/排队任务关闭、重复释放、迟到故障隔离及禁止缓存回填");
+    }
+    private static async Task CheckImageReadsAsync()
+    {
+        int reads = 0;
+        CancellationToken transport = default;
+        var reply = new TaskCompletionSource<byte[]>();
+        using var source = new ImageReads((_, token) => { reads++; transport = token; return reply.Task; }, 3);
+        using var cancel = new CancellationTokenSource();
+        var first = source.ReadAsync("a", cancel.Token);
+        var joined = source.ReadAsync("a", default);
+        cancel.Cancel();
+        try { await first; throw new Exception("取消等待后仍返回结果"); }
+        catch (OperationCanceledException) { }
+        Check(!transport.IsCancellationRequested, "其他等待者仍在使用共享读取");
+        reply.SetResult([1, 2]);
+        Check((await joined)[0] == 1 && (await source.ReadAsync("a", default))[1] == 2 && reads == 1, "共享正在读取和近期读取的原图");
+        await source.ReadAsync("b", default);
+        await source.ReadAsync("a", default);
+        Check(reads == 3, "超过字节预算应重新读取");
+        reply = new();
+        var obsolete = reply;
+        using var stop = new CancellationTokenSource();
+        var pending = source.ReadAsync("late", stop.Token);
+        stop.Cancel();
+        try { await pending; throw new Exception("已取消的读取返回结果"); }
+        catch (OperationCanceledException) { }
+        Check(transport.IsCancellationRequested, "所有消费者退出应取消网络请求");
+        reply = new();
+        var retry = source.ReadAsync("late", default);
+        obsolete.SetResult([3]);
+        reply.SetResult([4]);
+        Check((await retry)[0] == 4 && (await source.ReadAsync("late", default))[0] == 4, "旧请求不得覆盖重试");
+        reply = new();
+        reply.SetException(new IOException("读取失败"));
+        try { await source.ReadAsync("bad", default); throw new Exception("错误未传播"); }
+        catch (IOException) { }
+        reply = new();
+        reply.SetResult([5]);
+        Check((await source.ReadAsync("bad", default))[0] == 5, "读取失败后应可重试");
+        reply = new();
+        var closing = source.ReadAsync("close", default);
+        source.Dispose();
+        reply.SetResult([6]);
+        try { await closing; throw new Exception("关闭后返回了旧图"); }
+        catch (OperationCanceledException) { }
+        Console.WriteLine("通过：大图和缩略图共享读取、容量、等待取消、重试和迟到结果隔离");
     }
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 }

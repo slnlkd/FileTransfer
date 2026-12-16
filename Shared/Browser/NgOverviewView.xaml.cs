@@ -11,6 +11,10 @@ namespace RemoteFiles.Desktop;
 /// <summary>NG 进度的控件和交互；网络查询、连接身份及文件/标注操作由浏览器宿主负责。</summary>
 public partial class NgOverviewView : UserControl
 {
+    private readonly DispatcherTimer dateQueryTimer = new() { Interval = TimeSpan.FromMilliseconds(1) };
+    private bool settingDateRange;
+    private int scheduledSession;
+    private string? scheduledPath;
     public NgProgressViewModel Model { get; } = new();
     public string StartText => NgStartDate.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
     public string EndText => NgEndDate.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
@@ -31,14 +35,25 @@ public partial class NgOverviewView : UserControl
         // 同一窗口可放置多个浏览器，命名筛选组不能跨组件互相排斥。
         string group = "NgOverviewStatus_" + Guid.NewGuid().ToString("N");
         NgAllFilter.GroupName = NgPendingFilter.GroupName = NgDoneFilter.GroupName = group;
-        Unloaded += (_, _) => { Model.CancelPendingQuery(); Model.CancelReconcile(); };
+        dateQueryTimer.Tick += (_, _) =>
+        {
+            dateQueryTimer.Stop();
+            if (scheduledSession == SessionVersion && scheduledPath == Model.Path) RequestQuery();
+        };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) dateQueryTimer.Stop(); };
+        Unloaded += (_, _) => { dateQueryTimer.Stop(); Model.CancelPendingQuery(); Model.CancelReconcile(); };
     }
 
     public void EnsureDefaultDates(DateTime today)
     {
         var range = NgProgressViewModel.GetDatePreset(6, today);
-        NgEndDate.SelectedDate ??= range.End;
-        NgStartDate.SelectedDate ??= range.Start;
+        settingDateRange = true;
+        try
+        {
+            NgEndDate.SelectedDate ??= range.End;
+            NgStartDate.SelectedDate ??= range.Start;
+        }
+        finally { settingDateRange = false; }
     }
 
     public void ResetResult(string message)
@@ -104,7 +119,13 @@ public partial class NgOverviewView : UserControl
 
     private void NgOverviewQuery_Click(object sender, RoutedEventArgs e)
     {
-        if (IsEnabled) QueryRequested?.Invoke(this, EventArgs.Empty);
+        RequestQuery();
+    }
+
+    private void RequestQuery()
+    {
+        dateQueryTimer.Stop();
+        if (IsLoaded && IsVisible && IsEnabled) QueryRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void NgOverviewToday_Click(object sender, RoutedEventArgs e)
@@ -120,19 +141,14 @@ public partial class NgOverviewView : UserControl
     private void QueryRange(DateTime start, DateTime end)
     {
         if (!IsEnabled) return;
-        NgStartDate.SelectedDate = start;
-        NgEndDate.SelectedDate = end;
-        QueryRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void NgOverviewDate_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter || sender is not DatePicker datePicker
-            || e.OriginalSource is not System.Windows.Controls.Primitives.DatePickerTextBox editor) return;
-        e.Handled = true;
-        if (!IsEnabled) return;
-        datePicker.SelectedDate = NgProgressViewModel.TryDate(editor.Text, out var date) ? date : null;
-        QueryRequested?.Invoke(this, EventArgs.Empty);
+        settingDateRange = true;
+        try
+        {
+            NgStartDate.SelectedDate = start;
+            NgEndDate.SelectedDate = end;
+        }
+        finally { settingDateRange = false; }
+        RequestQuery();
     }
 
     private void NgOverviewFilter_Changed(object sender, RoutedEventArgs e)
@@ -149,7 +165,13 @@ public partial class NgOverviewView : UserControl
         var range = NgProgressViewModel.GetDatePreset(6, today);
         System.Windows.Controls.Primitives.Selector.SetIsSelected(NgTodayButton, start == today && end == today);
         System.Windows.Controls.Primitives.Selector.SetIsSelected(NgLastWeekButton, start == range.Start && end == range.End);
-        if (NgOverviewDays is not null && Visibility == Visibility.Visible) ResetResult("日期已更改，请点击查询");
+        if (settingDateRange || NgOverviewDays is null || !IsLoaded || !IsVisible) return;
+        ResetResult("正在查询…");
+        dateQueryTimer.Stop();
+        if (!IsEnabled) return;
+        scheduledSession = SessionVersion;
+        scheduledPath = Model.Path;
+        dateQueryTimer.Start();
     }
 
     private void NgBatch_Click(object sender, RoutedEventArgs e)

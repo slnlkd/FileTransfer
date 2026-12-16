@@ -1,0 +1,127 @@
+using System.IO;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using RemoteFiles.Desktop;
+using Transfer.Core.Remote;
+namespace RemoteFiles.Client;
+
+static class Probe
+{
+    static string dir = Environment.GetEnvironmentVariable("PROBE_DIR")!;
+    static string Log => Path.Combine(dir, Environment.GetEnvironmentVariable("ROUND") + ".csv");
+    static Process proc = Process.GetCurrentProcess();
+    static string PathAt(int i) => $"A601/20261205/{180 + i}_3";
+    public static void Place(Window w)
+    {
+        w.ShowActivated = false; w.ShowInTaskbar = false;
+        w.WindowStartupLocation = WindowStartupLocation.Manual;
+        w.Left = SystemParameters.VirtualScreenLeft - 10000; w.Top = 0;
+    }
+    public static void Server()
+    {
+        var root = Path.Combine(dir, "files");
+        string Folder(string name) => Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+        byte[] pixels = new byte[512 * 384 * 3]; new Random(42).NextBytes(pixels);
+        var encoder = new JpegBitmapEncoder { QualityLevel = 75 };
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(512, 384, 96, 96, PixelFormats.Bgr24, null, pixels, 512 * 3)));
+        using var stream = new MemoryStream(); encoder.Save(stream); var jpeg = stream.ToArray();
+        for (int i = 0; i < 2000; i++) File.WriteAllBytes(Path.Combine(Folder("large"), $"{i:D4}.txt"), []);
+        for (int i = 0; i < 500; i++) File.WriteAllBytes(Path.Combine(Folder("images"), $"{i:D4}.jpg"), jpeg);
+        for (int i = 0; i <= 10; i++) for (int j = 0; j < 5; j++) File.WriteAllBytes(Path.Combine(Folder(PathAt(i)), j + ".jpg"), jpeg);
+        string db = Path.Combine(dir, "rows.json");
+        var day = DateTime.Today.AddDays(-1);
+        File.WriteAllText(db, JsonSerializer.Serialize(new
+        {
+            dictionary = new RemoteDictionary([new("a", "测试归类")], [new("b", "测试方案")]),
+            annotations = Enumerable.Range(1, 5000).Select(i => new RemoteAnnotation($"A602/{day:yyyyMMdd}/{i}", "A602", "616", day, i.ToString(), "测试归类", "测试方案", "备注", "测试", day.AddSeconds(i), "0.jpg"))
+        }));
+        var service = new RemoteFileService(root, new JsonAnnotationRepository(db));
+        service.Start(0);
+        File.WriteAllText(Path.Combine(dir, "port"), service.Port.ToString());
+        for (int i = 0; i < 1200 && !File.Exists(Path.Combine(dir, "stop")); i++) Thread.Sleep(500);
+        service.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+    static async Task Wait(Func<bool> ok)
+    {
+        for (int i = 0; i < 600 && !ok(); i++) await Task.Delay(25);
+        if (!ok()) throw new Exception("timeout");
+    }
+    static async Task Idle() => await Application.Current.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+    static void Mark(string stage, long ms = 0)
+    {
+        proc.Refresh();
+        File.AppendAllText(Log, FormattableString.Invariant($"{stage},{ms},{proc.PrivateMemorySize64 / 1048576d:F1},{proc.WorkingSet64 / 1048576d:F1},{GC.GetTotalMemory(false) / 1048576d:F1},{GC.CollectionCount(0)},{GC.CollectionCount(1)},{GC.CollectionCount(2)},{proc.TotalProcessorTime.TotalMilliseconds:F0},{ImageViewer.ProbeHits},{ImageViewer.ProbeLoads},{RemoteFileClient.Requests},{RemoteFileClient.Bytes}\n"));
+    }
+    static async Task Browse(RemoteFileClient client)
+    {
+        var entries = (await client.CallAsync(new("list", "images"))).Entries!.OrderBy(e => e.CreatedUtc).ThenBy(e => e.Name).ToArray();
+        if (entries.Length != 500) throw new Exception("count");
+        var sw = Stopwatch.StartNew();
+        var v = new ImageViewer(client, entries, entries[0].Path);
+        Place(v); v.Show(); await Wait(() => v.Ready); await Idle(); Mark("first", sw.ElapsedMilliseconds);
+        for (int i = 1; i < 500; i++)
+        {
+            var old = v.CurrentBitmap;
+            await v.MoveToAsync(i);
+            if (!v.Ready || v.CurrentPath != entries[i].Path || ReferenceEquals(old, v.CurrentBitmap)) throw new Exception("image " + i);
+            await Idle();
+            if (i == 99 || i == 499) Mark("view" + (i + 1), sw.ElapsedMilliseconds);
+        }
+        await Task.Delay(1000); Mark("settled"); v.Close();
+    }
+    static async Task Batch(RemoteFileClient client)
+    {
+        var batches = Enumerable.Range(0, 11).Select(i => new RemoteNgBatch($"{180 + i}_3", PathAt(i), false));
+        var s = new DayAnnotationSession(new DateTime(2026, 12, 5), batches, async (b, ct) =>
+        {
+            var entries = (await client.CallAsync(new("list", b.Path), ct)).Entries!;
+            return new AnnotationBatchData(entries, new AnnotationContext(b.Path, b.Path, []), 0);
+        });
+        await s.AdvanceAsync(); var data = s.CurrentData!;
+        var v = new ImageViewer(client, data.Images, data.Images[0].Path, data.Context);
+        v.EnableContinuousAnnotation(s, () => Task.CompletedTask, _ => Task.CompletedTask);
+        Place(v); v.Show(); await Wait(() => v.Ready); await Idle(); Mark("batch0");
+        for (int i = 1; i <= 10; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            if (!s.SkipCurrent() || !await s.AdvanceAsync()) throw new Exception("batch " + i);
+            await v.SwitchAnnotationBatchAsync(s.CurrentData!); await Idle();
+            if (!v.Ready || !v.CurrentPath.StartsWith(PathAt(i) + "/")) throw new Exception("wrong batch");
+            Mark("batch" + i, sw.ElapsedMilliseconds);
+        }
+        v.Close();
+    }
+    public static async void Run(object? sender, EventArgs e)
+    {
+        var main = (MainWindow)sender!; main.ContentRendered -= Run;
+        try
+        {
+            await Idle();
+            File.WriteAllText(Log, "stage,ms,private,ws,managed,g0,g1,g2,cpu,hits,loads,requests,bytes\n");
+            Mark("startup", (long)(DateTime.Now - proc.StartTime).TotalMilliseconds);
+            await Task.Delay(30000); Mark("idle");
+            var client = new RemoteFileClient("127.0.0.1", int.Parse(File.ReadAllText(Path.Combine(dir, "port"))));
+            await main.Browser.ConnectAsync(client); await Idle();
+            var sw = Stopwatch.StartNew();
+            await main.Browser.NavigateAsync("large"); await Idle(); Mark("page" + main.Browser.ProbeCount, sw.ElapsedMilliseconds);
+            if (main.Browser.ProbeCount != 500) throw new Exception("page1");
+            sw.Restart(); await main.Browser.ProbeMore(); await Idle(); Mark("page" + main.Browser.ProbeCount, sw.ElapsedMilliseconds);
+            if (main.Browser.ProbeCount != 1000) throw new Exception("page2");
+            sw.Restart(); var report = new AnnotationReportWindow(client); Place(report); report.Show();
+            var model = (AnnotationReportViewModel)report.DataContext;
+            await Wait(() => !model.IsLoading && model.TotalCount == 5000); await Idle();
+            if (model.Statistics.Single().Annotated != 5000 || model.PageRows.Length != 50) throw new Exception("report");
+            Mark("report" + model.PageRows.Length, sw.ElapsedMilliseconds); report.Close();
+            await Browse(client); await Idle(); Mark("closed");
+            await Task.Delay(30000); Mark("closed30");
+            await Batch(client); await Idle(); Mark("batchClosed");
+            await Task.Delay(30000); Mark("batchClosed30");
+        }
+        catch (Exception ex) { File.AppendAllText(Log, "FAIL " + ex.ToString()); }
+        Application.Current.Shutdown();
+    }
+}

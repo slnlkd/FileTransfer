@@ -108,7 +108,8 @@ public sealed class ImageViewer : Window
     private readonly Slider zoomSlider = new();
     private readonly System.Windows.Shapes.Path fullscreenIcon;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly ImageLoadingService imageLoader;
+    private ImageReadCache imageReads;
+    private ImageLoadingService imageLoader;
     private readonly ObservableCollection<ImageThumbItem> thumbs = [];
     private readonly ListBox thumbList = new();
     private ImageThumbnailService thumbService;
@@ -140,8 +141,9 @@ public sealed class ImageViewer : Window
     {
         UseDarkTheme();
         this.client = client;
-        imageLoader = new(client.ReadImageAsync);
-        thumbService = new(client.ReadImageAsync);
+        imageReads = new(client.ReadImageAsync);
+        imageLoader = new(imageReads.ReadAsync);
+        thumbService = new(imageReads.ReadAsync);
         this.annotation = annotation;
         // 标注模式保持传入顺序（与文件列表一致）；普通查看按创建时间排序。
         this.images = annotation is null
@@ -520,8 +522,24 @@ public sealed class ImageViewer : Window
             else if (ctrl && e.Key is Key.OemMinus or Key.Subtract) { e.Handled = true; ZoomAtCenter(zoom / 1.15); }
         };
         Closing += (_, e) => { e.Cancel = annotationWriting || !ConfirmDiscard("关闭窗口"); };
-        Closed += (_, _) => { if (continuousSession is { } session) { session.PropertyChanged -= ContinuousSessionChanged; session.Dispose(); } lifetime.Cancel(); loadCancel?.Cancel(); imageLoader.Dispose(); thumbService.Dispose(); thumbScrollTimer.Stop(); annotationPanel?.Dispose(); };
+        Closed += (_, _) =>
+        {
+            if (continuousSession is { } session) { session.PropertyChanged -= ContinuousSessionChanged; session.Dispose(); }
+            lifetime.Cancel();
+            thumbScrollTimer.Stop();
+            annotationPanel?.Dispose();
+            ReleaseImages();
+        };
         UpdateZoomUi();
+    }
+
+    private void ReleaseImages()
+    {
+        loadCancel?.Cancel();
+        imageLoader.Dispose();
+        thumbService.Dispose();
+        imageReads.Dispose();
+        image.Source = null;
     }
 
     public void EnableContinuousAnnotation(DayAnnotationSession session, Func<Task> advance, Func<AnnotationBatchWrite, Task> written)
@@ -569,7 +587,7 @@ public sealed class ImageViewer : Window
         {
             loadCancel?.Cancel();
             annotationPanel?.Dispose();
-            thumbService.Dispose();
+            ReleaseImages();
         }
         RefreshContinuousChrome();
     }
@@ -615,7 +633,10 @@ public sealed class ImageViewer : Window
             ++loadVersion; loadCancel?.Cancel();
             if (annotationPanel is { Model.IsEditing: false }) continuousOperator = annotationPanel.Model.Operator;
             annotationPanel?.Dispose();
-            thumbService.Dispose(); thumbService = new(client.ReadImageAsync);
+            ReleaseImages();
+            imageReads = new(client.ReadImageAsync);
+            imageLoader = new(imageReads.ReadAsync);
+            thumbService = new(imageReads.ReadAsync);
             annotationList = null;
             foreach (var child in annotationColumns.Children.OfType<UIElement>().Where(child => Grid.GetColumn(child) is 0 or 3).ToArray())
                 annotationColumns.Children.Remove(child);
@@ -1177,15 +1198,15 @@ public sealed class ImageViewer : Window
 
     private void EnsureThumb(ImageThumbItem item)
     {
-        if (item.Thumbnail is not null) return;
+        if (lifetime.IsCancellationRequested || continuousSession?.IsStopped == true) return;
+        if (thumbService.TryGetCached(item.Path, out var cached)) { item.Thumbnail = cached; return; }
         if (imageLoader.TryGetCached(item.Path, out var full))
         {
             var thumb = ImageThumbnailService.CreateThumb(full);
-            thumbService.SetCached(item.Path, thumb);
+            thumbService.SetCached(item.Path, thumb, () => item.Thumbnail = null);
             item.Thumbnail = thumb;
             return;
         }
-        if (thumbService.TryGetCached(item.Path, out var cached)) { item.Thumbnail = cached; return; }
         if (!thumbService.TryBeginLoad(item.Path)) return;
         item.Failed = false;
         _ = LoadThumbAsync(item);
@@ -1193,12 +1214,14 @@ public sealed class ImageViewer : Window
 
     private async Task LoadThumbAsync(ImageThumbItem item)
     {
+        var service = thumbService;
         try
         {
-            var bitmap = await thumbService.LoadAsync(item.Path);
-            if (bitmap is not null) item.Thumbnail = bitmap;
+            var bitmap = await service.LoadAsync(item.Path, () => item.Thumbnail = null);
+            if (service == thumbService && bitmap is not null && service.TryGetCached(item.Path, out var current))
+                item.Thumbnail = current;
         }
-        catch { item.Failed = true; }
+        catch { if (service == thumbService && !lifetime.IsCancellationRequested) item.Failed = true; }
     }
 
     private async Task ShowCurrentAsync()

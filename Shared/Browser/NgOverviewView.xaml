@@ -268,16 +268,14 @@
                         <StackPanel Orientation="Horizontal" Margin="0,2" VerticalAlignment="Center">
                             <DatePicker x:Name="NgStartDate" Width="108" Margin="0,0,6,0" Language="en-CA"
                                         AutomationProperties.Name="开始日期" Style="{StaticResource ToolbarDatePicker}"
-                                        local:ToolbarDatePicker.IsTextEditable="True" SelectedDateChanged="NgOverviewDate_Changed"
-                                        PreviewKeyDown="NgOverviewDate_KeyDown"
-                                        ToolTip="开始日期，格式 yyyy-MM-dd" />
-                            <Path Data="M2.5,8 H13.5" Margin="0,0,6,0"
-                                  Stroke="{DynamicResource MutedBrush}" Style="{StaticResource IconGlyph}" />
+                                        SelectedDateChanged="NgOverviewDate_Changed"
+                                        ToolTip="选择开始日期" />
+                            <TextBlock Text="–" Margin="0,0,6,0" VerticalAlignment="Center" FontWeight="Normal"
+                                       Foreground="{DynamicResource MutedBrush}"/>
                             <DatePicker x:Name="NgEndDate" Width="108" Margin="0,0,6,0" Language="en-CA"
                                         AutomationProperties.Name="结束日期" Style="{StaticResource ToolbarDatePicker}"
-                                        local:ToolbarDatePicker.IsTextEditable="True" SelectedDateChanged="NgOverviewDate_Changed"
-                                        PreviewKeyDown="NgOverviewDate_KeyDown"
-                                        ToolTip="结束日期，格式 yyyy-MM-dd" />
+                                        SelectedDateChanged="NgOverviewDate_Changed"
+                                        ToolTip="选择结束日期" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,2" VerticalAlignment="Center">
                             <Button Click="NgOverviewQuery_Click" AutomationProperties.Name="查询" ToolTip="查询" Style="{StaticResource NgToolbarCommand}">

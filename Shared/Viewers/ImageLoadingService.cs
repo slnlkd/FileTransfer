@@ -22,7 +22,7 @@ public sealed class ImageLoadingService : IDisposable
 
     /// <summary>调用和缓存状态由 UI 上下文串行驱动；解码在线程池执行并返回冻结图像。</summary>
     public ImageLoadingService(Func<string, CancellationToken, Task<byte[]>> read, Func<byte[], BitmapSource>? decode = null,
-        long cacheLimit = 200L * 1024 * 1024)
+        long cacheLimit = 48L * 1024 * 1024)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cacheLimit);
         this.read = read;

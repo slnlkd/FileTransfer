@@ -30,6 +30,7 @@ internal static class NgOverviewViewChecks
         try
         {
             host.Show();
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             model.SetPath("A601");
             Call("EnsureDefaultDates", new DateTime(2026, 11, 20));
             var start = Part<DatePicker>("NgStartDate"); var end = Part<DatePicker>("NgEndDate");
@@ -39,8 +40,11 @@ internal static class NgOverviewViewChecks
             start.ApplyTemplate();
             var calendarButton = (Button)start.Template.FindName("PART_Button", start);
             var editor = (DatePickerTextBox)start.Template.FindName("PART_TextBox", start);
+            DependencyObject? dateHit = start.InputHitTest(new Point(12, start.ActualHeight / 2)) as DependencyObject;
+            while (dateHit is not null && !ReferenceEquals(dateHit, calendarButton)) dateHit = VisualTreeHelper.GetParent(dateHit);
+            Check(ReferenceEquals(dateHit, calendarButton), "日期文字区域点击应命中日历按钮，而不是文本编辑框");
             calendarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(start.IsDropDownOpen && editor.IsVisible, "日历按钮应打开日期选择器，并保留文本编辑");
+            Check(start.IsDropDownOpen && !editor.IsVisible, "日期区域应与导出一致：打开日历且不进入文字编辑");
             start.IsDropDownOpen = false;
             int queries = 0, returns = 0, copies = 0;
             string? opened = null;
@@ -48,11 +52,24 @@ internal static class NgOverviewViewChecks
             Subscribe("ReturnRequested", _ => returns++);
             Subscribe("BatchOpenRequested", args => opened = ((RemoteNgBatch)args.GetType().GetProperty("Batch")!.GetValue(args)!).Path);
             Subscribe("BatchCopyRequested", _ => copies++);
+            end.SelectedDate = new(2026, 11, 18);
+            await Task.Delay(40);
+            Check(queries == 1, "选择日期后应自动查询，无需再点击查询按钮");
+            start.SelectedDate = new(2026, 11, 14);
+            end.SelectedDate = new(2026, 11, 19);
+            await Task.Delay(40);
+            Check(queries == 2, "同一回合修改开始/结束日期只能查询最终范围一次");
+            queries = 0;
             Part<Button>("NgTodayButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(queries == 1 && start.SelectedDate == DateTime.Today && end.SelectedDate == start.SelectedDate, "今天快捷日期应只查询当天并只发出一次查询请求");
-            editor.Text = "2026-11-19";
-            editor.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-            Check(queries == 2 && StartText() == "2026-11-19", "日期输入 Enter 应采用输入日期并向宿主请求查询");
+            await Task.Delay(40);
+            Check(queries == 1, "快捷范围不能遗留第二次自动查询");
+            calendarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var calendar = (Calendar)((Popup)start.Template.FindName("PART_Popup", start)).Child;
+            calendar.SelectedDate = new(2026, 11, 19);
+            await Task.Delay(40);
+            Check(queries == 2 && StartText() == "2026-11-19", "日历选择日期后应自动查询一次");
+            start.IsDropDownOpen = false;
             Part<Button>("NgOverviewReturnButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(returns == 1, "返回只通知宿主而不自行切换浏览器");
             start.SelectedDate = new(2026, 11, 19); end.SelectedDate = new(2026, 11, 20);
@@ -121,12 +138,15 @@ internal static class NgOverviewViewChecks
             Part<RadioButton>("NgDoneFilter").IsChecked = true;
             Check(Part<TextBlock>("NgOverviewMessage").Text.Contains("有效日期"), "无结果时切筛选保留日期错误提示");
             start.SelectedDate = new(2026, 11, 19);
+            int queriesBeforeUnload = queries;
             var pending = new TaskCompletionSource<RemoteNgDay[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationToken queryToken = default;
             var query = model.QueryAsync(StartText(), EndText(), (_, _, _, ct) => { queryToken = ct; return pending.Task; });
             host.Content = null;
             await System.Windows.Threading.Dispatcher.Yield();
             Check(queryToken.IsCancellationRequested, "组件卸载应取消未完成查询");
+            await Task.Delay(40);
+            Check(queries == queriesBeforeUnload, "组件卸载应取消尚未执行的日期自动查询");
             pending.SetResult(days);
             Check(!await query && !model.HasResult, "组件卸载后拒绝迟到查询结果");
             Console.WriteLine("通过：独立 NG 组件日期/筛选/计数、批次事件、旧菜单隔离、多实例及卸载取消");
