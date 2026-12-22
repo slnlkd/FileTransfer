@@ -6,10 +6,18 @@ namespace RemoteFiles.Desktop;
 /// <summary>管理查看窗口的所有权、标注窗口唯一性和关闭后的异步协调。</summary>
 public sealed class ViewerCoordinator
 {
+    private readonly List<Window> windows = [];
     public ImageViewer? AnnotationWindow { get; private set; }
+    public IReadOnlyList<Window> Windows => windows;
     public event Action? AnnotationWindowChanged;
 
-    public void Show(Window viewer, Window? owner) { viewer.Owner = owner; viewer.Show(); }
+    public void Show(Window viewer, Window? owner)
+    {
+        windows.Add(viewer);
+        viewer.Closed += (_, _) => windows.Remove(viewer);
+        viewer.Owner = owner;
+        viewer.Show();
+    }
 
     public void ShowImage(ImageViewer viewer, Window? owner, Func<string, Task> restore)
     {

@@ -49,6 +49,7 @@ public static class Dialog
             SnapsToDevicePixels = true,
             WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner
         };
+        ThemeLoader.ApplyClientPalette(window);
         if (owner is not null) window.Owner = owner;
 
         var panel = new StackPanel();

@@ -41,8 +41,11 @@ internal static partial class RemoteWindowChecks
         Prepare(client); client.Show();
         try
         {
-            var browser = (ClientBrowser)client.FindName("Browser");
-            await browser.ConnectAsync(new("127.0.0.1", service.Port));
+            ((TextBox)client.FindName("EndpointBox")).Text = $"127.0.0.1:{service.Port}";
+            ((Button)client.FindName("ConnectButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (int i = 0; i < 300 && client.FindName("Browser") is not ClientBrowser; i++) await Task.Delay(20);
+            var browser = (ClientBrowser)(client.FindName("Browser") ?? throw new Exception("连接后应创建服务器标签"));
+            for (int i = 0; i < 300 && (browser.IsBusy || ((DataGrid)browser.FindName("FileGrid")).Items.Count == 0); i++) await Task.Delay(20);
             await CheckImageViewerAsync(client, browser, (DataGrid)browser.FindName("FileGrid"), root, service.Port);
         }
         finally { await CloseAsync(client); }
@@ -220,6 +223,7 @@ internal static partial class RemoteWindowChecks
         var localTime = TimeZoneInfo.ConvertTimeFromUtc(utcTime, TimeZoneInfo.Local);
         CheckHistoryRecord(historyRows[1], ("时间", $"{localTime:yyyy.MM.dd HH:mm:ss}"), ("操作人", "旧操作人"),
             ("归类", "外观异常"), ("处理方案", "重新拍摄"), ("备注", "旧标注"));
+        ServerTabsChecks.CaptureStandalone(annotationWindow, "annotation.png");
         CheckAnnotationTitle(annotationWindow, annotationEntries[0].Name, annotationPath);
         if (ScrollViewer.GetHorizontalScrollBarVisibility(leftList) != ScrollBarVisibility.Disabled)
             throw new Exception("标注缩略图列表不应横向滚动");

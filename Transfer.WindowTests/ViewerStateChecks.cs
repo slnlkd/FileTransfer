@@ -122,8 +122,10 @@ internal static class ViewerStateChecks
 
     private static async Task CheckThumbnailCloseAsync(BitmapSource bitmap)
     {
-        foreach (bool failLate in new[] { false, true })
+        // 反复交错取消和槽位释放，两种迟到结果都不能令排队请求访问网络。
+        for (int iteration = 0; iteration < 32; iteration++)
         {
+            bool failLate = iteration % 2 == 1;
             var delayed = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             int reads = 0;
             using var service = new ThumbnailService((_, _) => { reads++; return delayed.Task; }, _ => bitmap, 1);

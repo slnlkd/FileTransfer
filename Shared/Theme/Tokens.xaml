@@ -30,6 +30,25 @@
     <SolidColorBrush x:Key="PressedOverlayBrush" Color="#14000000" />
 
     <!-- 只给卡片背景使用的极轻投影，正文不参与渲染效果。 -->
+    <!-- 仅由 Files 窗口局部映射，其他宿主仍使用原有画刷。 -->
+    <SolidColorBrush x:Key="Files.TabStripBrush" Color="#DCE5EE" />
+    <SolidColorBrush x:Key="Files.TabHoverBrush" Color="#66FFFFFF" />
+    <SolidColorBrush x:Key="Files.CanvasBrush" Color="#F6F9FC" />
+    <SolidColorBrush x:Key="Files.PaneBrush" Color="#F6F9FC" />
+    <SolidColorBrush x:Key="Files.SurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Files.InkBrush" Color="#202428" />
+    <SolidColorBrush x:Key="Files.MutedBrush" Color="#59636D" />
+    <SolidColorBrush x:Key="Files.LineBrush" Color="#E2E7EB" />
+    <SolidColorBrush x:Key="Files.RowHoverBrush" Color="#EEF3F7" />
+    <SolidColorBrush x:Key="Files.SelectionBrush" Color="#E8EDF1" />
+    <SolidColorBrush x:Key="Files.AccentBrush" Color="#0067C0" />
+    <SolidColorBrush x:Key="Files.AccentTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Files.AccentHoverBrush" Color="#005BA9" />
+    <SolidColorBrush x:Key="Files.AccentSoftBrush" Color="#E3F0FC" />
+    <SolidColorBrush x:Key="Files.SuccessBrush" Color="#1A7F37" />
+    <SolidColorBrush x:Key="Files.HoverOverlayBrush" Color="#12000000" />
+    <SolidColorBrush x:Key="Files.PressedOverlayBrush" Color="#2A000000" />
+
     <DropShadowEffect x:Key="CardShadow"
                       BlurRadius="6"
                       Direction="270"

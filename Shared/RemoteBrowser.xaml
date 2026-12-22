@@ -1,12 +1,67 @@
 <UserControl x:Class="RemoteFiles.Desktop.RemoteBrowser"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:RemoteFiles.Desktop">
+             xmlns:local="clr-namespace:RemoteFiles.Desktop"
+             xmlns:theme="clr-namespace:Transfer.Desktop">
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Theme/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <!-- 客户端只有一个共享根。限制根节点的高度，仅让下级目录滚动。 -->
+            <ItemsPanelTemplate x:Key="FilesTreePanel">
+                <Grid/>
+            </ItemsPanelTemplate>
+            <ControlTemplate x:Key="FilesTree" TargetType="TreeView">
+                <Border x:Name="TreeSurface" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                    <ItemsPresenter/>
+                </Border>
+            </ControlTemplate>
+            <ControlTemplate x:Key="FilesTreeRoot" TargetType="TreeViewItem">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="28"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Margin="0,1"
+                            BorderThickness="1" Padding="4,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="18"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <ToggleButton x:Name="Expander" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                          Style="{StaticResource TreeExpanderStyle}" Click="TreeExpander_Click" ClickMode="Press"/>
+                            <ContentPresenter x:Name="PART_Header" Grid.Column="1" ContentSource="Header"
+                                              Margin="5,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                    <Border x:Name="SelectionMark" Style="{StaticResource FilesSelectionMark}"/>
+                    <ScrollViewer x:Name="DirectoryScroll" Grid.Row="1" FocusVisualStyle="{x:Null}"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                                  CanContentScroll="False" Padding="16,0,0,0">
+                        <ItemsPresenter/>
+                    </ScrollViewer>
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsExpanded" Value="False">
+                        <Setter TargetName="DirectoryScroll" Property="Visibility" Value="Collapsed"/>
+                    </Trigger>
+                    <Trigger Property="HasItems" Value="False">
+                        <Setter TargetName="Expander" Property="Visibility" Value="Hidden"/>
+                    </Trigger>
+                    <Trigger SourceName="Bd" Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+                    </Trigger>
+                    <Trigger Property="IsSelected" Value="True">
+                        <Setter TargetName="SelectionMark" Property="Visibility" Value="Visible"/>
+                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
     <Style TargetType="TreeViewItem">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
@@ -44,12 +99,18 @@
                                                   VerticalAlignment="Center" ContentSource="Header" />
                             </Grid>
                         </Border>
+                        <Border x:Name="SelectionMark" Grid.ColumnSpan="2" Style="{StaticResource FilesSelectionMark}" />
                         <ItemsPresenter x:Name="ItemsHost"
                                         Grid.Row="1"
                                         Grid.Column="1"
                                         Margin="0,1,0,0" />
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="theme:ThemeManager.FilesStyle" Value="True">
+                            <Setter TargetName="Bd" Property="MinHeight" Value="{StaticResource FilesTreeRowHeight}"/>
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1"/>
+                            <Setter Property="FontSize" Value="{StaticResource FilesBodySize}"/>
+                        </Trigger>
                         <Trigger Property="IsExpanded" Value="False">
                             <Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed" />
                         </Trigger>
@@ -63,6 +124,22 @@
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectionBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="theme:ThemeManager.FilesStyle" Value="True"/>
+                                <Condition Property="IsSelected" Value="True"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="SelectionMark" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="theme:ThemeManager.FilesStyle" Value="True"/>
+                                <Condition Property="IsKeyboardFocused" Value="True"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/>
+                        </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -112,6 +189,11 @@
                 <Setter Property="Padding" Value="8,0" />
                 <Setter Property="ToolTip" Value="右键选择显示列" />
                 <Setter Property="ContextMenu" Value="{StaticResource ColumnSettingsMenu}" />
+                <Style.Triggers>
+                    <Trigger Property="theme:ThemeManager.FilesStyle" Value="True">
+                        <Setter Property="FontSize" Value="{StaticResource FilesCaptionSize}"/>
+                    </Trigger>
+                </Style.Triggers>
             </Style>
             <Style x:Key="FileMenuSeparator" TargetType="Separator" BasedOn="{StaticResource MenuSeparator}" />
         </ResourceDictionary>
@@ -119,12 +201,12 @@
 
     <DockPanel>
         <!-- 路径栏随窗口缩放，文件操作和 NG 操作在右侧分组。 -->
-        <Border DockPanel.Dock="Top"
+        <Border x:Name="NavigationSurface" DockPanel.Dock="Top"
                 Padding="{StaticResource BrowserToolbarPadding}"
                 Background="{DynamicResource HeaderBrush}"
                 BorderBrush="{DynamicResource HairlineBrush}"
                 BorderThickness="0,0,0,1">
-            <Grid>
+            <Grid x:Name="NavigationGrid">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -136,13 +218,21 @@
                             x:Name="NavHost"
                             VerticalAlignment="Center"
                             Orientation="Horizontal">
-                    <Button Click="Parent_Click"
+                    <Button x:Name="HistoryBack" Visibility="Collapsed" Click="History_Click" IsEnabled="False"
+                            Style="{StaticResource BrowserNavButton}" Width="40" ToolTip="后退 (Alt+←)" AutomationProperties.Name="后退">
+                        <Path Data="M7.5,2.7 L2,8 L7.5,13.3 M2,8 H14" Style="{StaticResource IconGlyph}" StrokeThickness="1"/>
+                    </Button>
+                    <Button x:Name="HistoryForward" Visibility="Collapsed" Click="History_Click" IsEnabled="False"
+                            Style="{StaticResource BrowserNavButton}" Width="40" ToolTip="前进 (Alt+→)" AutomationProperties.Name="前进">
+                        <Path Data="M8.5,2.7 L14,8 L8.5,13.3 M2,8 H14" Style="{StaticResource IconGlyph}" StrokeThickness="1"/>
+                    </Button>
+                    <Button x:Name="UpButton" Click="Parent_Click"
                             Style="{StaticResource BrowserNavButton}"
                             AutomationProperties.Name="返回上一级目录"
                             ToolTip="返回上一级目录">
                         <Path Data="{StaticResource BrowserUpGeometry}" Style="{StaticResource IconGlyph}" />
                     </Button>
-                    <Button Click="Refresh_Click"
+                    <Button x:Name="RefreshButton" Click="Refresh_Click"
                             Style="{StaticResource BrowserNavButton}"
                             AutomationProperties.Name="刷新当前目录"
                             ToolTip="刷新当前目录">
@@ -172,7 +262,9 @@
                     </Border.Style>
                     <Grid>
                     <DockPanel VerticalAlignment="Center" Margin="8,0">
-                        <Path DockPanel.Dock="Left" Data="{StaticResource BrowserFolderGeometry}"
+                        <Image x:Name="FilesPathIcon" Visibility="Collapsed" Width="16" Height="16" Margin="4,0,8,0"
+                               Source="{StaticResource FilesHomeImage}"/>
+                        <Path x:Name="PathIcon" DockPanel.Dock="Left" Data="{StaticResource BrowserFolderGeometry}"
                               Style="{StaticResource IconGlyph}" Stroke="{DynamicResource MutedBrush}"
                               Margin="0,0,5,0" VerticalAlignment="Center" />
                         <Button x:Name="CopyPathButton" DockPanel.Dock="Right"
@@ -180,7 +272,7 @@
                                 Style="{StaticResource GhostButton}"
                                 IsEnabled="False" Click="CopyPath_Click"
                                 AutomationProperties.Name="复制完整路径" ToolTip="复制完整路径">
-                            <Path Data="{StaticResource IconRestoreGeometry}" Style="{StaticResource IconGlyph}" />
+                            <Path Data="M5,5 H14 V14 H5 Z M2,11 V2 H11" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
                         </Button>
                         <Border x:Name="BusyIndicator" DockPanel.Dock="Right"
                                 Margin="8,0,0,0" VerticalAlignment="Center"
@@ -267,18 +359,21 @@
                 </Border>
 
                 <StackPanel x:Name="FilterHost" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Click="Upload_Click"
+                    <Button x:Name="UploadButton" Click="Upload_Click"
                             Style="{StaticResource BrowserCommand}"
                             AutomationProperties.Name="上传"
                             ToolTip="上传文件到当前目录">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Path Data="{StaticResource IconUploadGeometry}" Style="{StaticResource IconGlyph}" Margin="0,0,5,0" />
+                            <Grid Width="16" Height="16" Margin="0,0,5,0">
+                                <Path Data="M1,10 V12 Q1,14 3,14 H13 Q15,14 15,12 V10" Style="{StaticResource IconGlyph}" StrokeThickness="1"/>
+                                <Path Data="M8,10 V1 M4,5 L8,1 L12,5" Style="{StaticResource IconGlyph}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.25"/>
+                            </Grid>
                             <TextBlock Text="上传" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
 
-                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel x:Name="AnnotationCommands" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Margin="6,0" Style="{StaticResource BrowserToolbarDivider}" />
                     <!-- 本机个性化过滤（如只看NG）放在标注按钮左侧，和标注形成一组。 -->
                     <StackPanel x:Name="FilterRightHost" Orientation="Horizontal" VerticalAlignment="Center" />
@@ -355,249 +450,352 @@
             </Grid>
         </Border>
 
-        <!-- 目录树和文件列表使用同一底色，中间保留可拖动的分隔线。 -->
-        <Grid Background="{DynamicResource SurfaceBrush}">
+        <!-- 共享目录与列表，客户端启用独立窗格，服务端保留原工具栏。 -->
+        <Grid x:Name="Workspace" Background="{DynamicResource SurfaceBrush}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240" MinWidth="136" />
+                <ColumnDefinition x:Name="SidebarColumn" Width="240" MinWidth="136" />
                 <ColumnDefinition Width="5" />
                 <ColumnDefinition Width="*" MinWidth="320" />
             </Grid.ColumnDefinitions>
 
-            <DockPanel Grid.Column="0">
-                <Border DockPanel.Dock="Top"
-                        Height="{Binding ColumnHeaderHeight, ElementName=FileGrid}"
-                        Padding="12,0"
-                        BorderBrush="{DynamicResource HairlineBrush}"
-                        BorderThickness="0,0,0,1">
-                    <TextBlock VerticalAlignment="Center"
-                               FontSize="11"
-                               Foreground="{DynamicResource MutedBrush}"
-                               Text="目录" />
-                </Border>
-                <TreeView x:Name="FolderTree"
-                          Padding="8,4"
-                          MouseDoubleClick="Tree_DoubleClick"
-                          SelectedItemChanged="Tree_Selected">
-                    <TreeView.Template>
-                        <ControlTemplate TargetType="TreeView">
-                            <Border x:Name="TreeSurface" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-                                <ScrollViewer FocusVisualStyle="{x:Null}" CanContentScroll="False"
-                                              HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                                    <ItemsPresenter />
-                                </ScrollViewer>
-                            </Border>
-                        </ControlTemplate>
-                    </TreeView.Template>
-                </TreeView>
-            </DockPanel>
+            <Border x:Name="SidebarPane" Grid.Column="0">
+                <DockPanel>
+                    <StackPanel x:Name="FilesNavigation" DockPanel.Dock="Top" Visibility="Collapsed">
+                        <Button x:Name="BrowseShortcut" Height="{StaticResource FilesTreeRowHeight}" Tag="文件浏览" AutomationProperties.Name="文件浏览"
+                                Style="{StaticResource FilesSidebarAction}" Click="BrowseShortcut_Click">
+                            <Image Source="{StaticResource FilesHomeImage}" Width="16" Height="16"/>
+                        </Button>
+                        <ToggleButton x:Name="QuickToggle" IsChecked="True" Height="{StaticResource FilesTreeRowHeight}" Margin="0,6,0,0"
+                                      AutomationProperties.Name="快速访问" FocusVisualStyle="{StaticResource FilesFocus}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Row" Background="Transparent" CornerRadius="4">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                            <Path x:Name="Arrow" Data="M3,1 L7,5 3,9" Width="10" Height="10"
+                                                  Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.1" RenderTransformOrigin=".5,.5"/>
+                                            <Image Source="{StaticResource FilesPinImage}" Width="16" Height="16" Margin="10,0,8,0"/>
+                                            <TextBlock Text="快速访问" Foreground="{DynamicResource InkBrush}" FontSize="{StaticResource FilesBodySize}" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Arrow" Property="RenderTransform">
+                                                <Setter.Value><RotateTransform Angle="90"/></Setter.Value>
+                                            </Setter>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <StackPanel Margin="0,0,0,4">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=QuickToggle}" Value="False">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Button x:Name="NgShortcut" Height="{StaticResource FilesTreeRowHeight}" Tag="开始标注" AutomationProperties.Name="开始标注"
+                                    Margin="16,0,0,0" Style="{StaticResource FilesSidebarAction}" Click="NgShortcut_Click">
+                                <Image Source="{StaticResource FilesAnnotateImage}" Width="16" Height="16"/>
+                            </Button>
+                            <Decorator x:Name="SidebarSlot" Margin="16,0,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <Decorator x:Name="SettingsSlot" DockPanel.Dock="Bottom"/>
+                    <Border x:Name="DirectoryHeading" DockPanel.Dock="Top"
+                            Height="{Binding ColumnHeaderHeight, ElementName=FileGrid}"
+                            Padding="12,0"
+                            BorderBrush="{DynamicResource HairlineBrush}"
+                            BorderThickness="0,0,0,1">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   Text="目录" />
+                    </Border>
+                    <TreeView x:Name="FolderTree"
+                              Padding="8,4"
+                              MouseDoubleClick="Tree_DoubleClick"
+                              SelectedItemChanged="Tree_Selected">
+                        <TreeView.Template>
+                            <ControlTemplate TargetType="TreeView">
+                                <Border x:Name="TreeSurface" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                    <ScrollViewer FocusVisualStyle="{x:Null}" CanContentScroll="False"
+                                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter />
+                                    </ScrollViewer>
+                                </Border>
+                            </ControlTemplate>
+                        </TreeView.Template>
+                    </TreeView>
+                </DockPanel>
 
-            <Border Grid.Column="1" VerticalAlignment="Top"
+            </Border>
+            <Border x:Name="SplitterLine" Grid.Column="1" VerticalAlignment="Top"
                     Height="{Binding ColumnHeaderHeight, ElementName=FileGrid}"
                     BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1" />
-            <GridSplitter Grid.Column="1"
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1"
                           Width="5"
                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                           AutomationProperties.Name="调整目录栏宽度" />
 
-            <Grid Grid.Column="2" x:Name="FileArea"
-                  AllowDrop="True"
-                  DragOver="Grid_DragOver"
-                  Drop="Grid_Drop">
-                <DataGrid x:Name="FileGrid"
-                          AutoGenerateColumns="False"
-                          BorderThickness="0"
-                          ColumnHeaderStyle="{StaticResource BrowserColumnHeader}"
-                          GridLinesVisibility="None"
-                          IsReadOnly="True"
-                          MouseDoubleClick="Grid_DoubleClick"
-                          PreviewKeyDown="Grid_PreviewKeyDown"
-                          SelectionMode="Extended"
-                          Sorting="Grid_Sorting">
-                    <DataGrid.RowStyle>
-                        <Style TargetType="DataGridRow" BasedOn="{StaticResource DataGridRowStyle}">
-                            <Setter Property="BorderThickness" Value="0" />
-                        </Style>
-                    </DataGrid.RowStyle>
-                    <DataGrid.CellStyle>
-                        <Style TargetType="DataGridCell" BasedOn="{StaticResource DataGridCellStyle}">
-                            <Setter Property="Padding" Value="8,0" />
-                        </Style>
-                    </DataGrid.CellStyle>
-                    <DataGrid.Columns>
-                        <DataGridTemplateColumn Header="名称" SortMemberPath="Name" Width="*" MinWidth="240">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Image Width="16" Height="16"
-                                               Margin="0,0,6,0"
-                                               VerticalAlignment="Center"
-                                               Source="{Binding Converter={StaticResource FileIcon}}" />
-                                        <TextBlock x:Name="EntryName" Grid.Column="1"
-                                                   VerticalAlignment="Center"
-                                                   Text="{Binding Name}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTipService.InitialShowDelay="650">
-                                            <TextBlock.ToolTip>
-                                                <ToolTip MaxWidth="390">
-                                                    <StackPanel DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ToolTip}}">
-                                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                                                        <StackPanel Margin="0,4,0,0">
-                                                            <StackPanel.Style>
-                                                                <Style TargetType="StackPanel">
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding IsDirectory}" Value="False">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </StackPanel.Style>
-                                                            <TextBlock Text="{Binding ModifiedLocal, StringFormat=修改时间：{0:yyyy.MM.dd HH:mm}}" />
-                                                            <TextBlock Text="{Binding AnnotationStatus, StringFormat=标注状态：{0}}">
-                                                                <TextBlock.Style>
-                                                                    <Style TargetType="TextBlock">
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding AnnotationStatus}" Value="">
-                                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </TextBlock.Style>
-                                                            </TextBlock>
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                </ToolTip>
-                                            </TextBlock.ToolTip>
-                                        </TextBlock>
+            <DockPanel Grid.Column="2">
+                <Border x:Name="CommandBar" DockPanel.Dock="Top" Visibility="Collapsed" Height="40" Padding="8,0"
+                        Margin="0,0,0,6" Background="{DynamicResource HeaderBrush}" CornerRadius="8"
+                        BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+                    <DockPanel>
+                        <Decorator x:Name="ActionsSlot" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                        <StackPanel x:Name="FileCommands" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="DownloadButton" Click="Download_Click" Style="{StaticResource BrowserCommand}"
+                                    ToolTip="下载选中的文件夹或 ZIP" AutomationProperties.Name="下载文件夹或 ZIP">
+                                <StackPanel Orientation="Horizontal">
+                                    <Grid Width="16" Height="16" Margin="0,0,5,0">
+                                        <Path Data="M1,10 V12 Q1,14 3,14 H13 Q15,14 15,12 V10" Style="{StaticResource IconGlyph}" StrokeThickness="1"/>
+                                        <Path Data="M8,1 V10 M4,6 L8,10 L12,6" Style="{StaticResource IconGlyph}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.25"/>
                                     </Grid>
-                                    <DataTemplate.Triggers>
-                                        <MultiDataTrigger>
-                                            <MultiDataTrigger.Conditions>
-                                                <Condition Binding="{Binding IsImage}" Value="True" />
-                                                <Condition Binding="{Binding AnnotationStatus}" Value="已标注" />
-                                            </MultiDataTrigger.Conditions>
-                                            <Setter TargetName="EntryName" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-                                        </MultiDataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-
-                        <DataGridTextColumn Header="类型"
-                                            Width="64"
-                                            Binding="{Binding Converter={StaticResource FileKind}}"
-                                            SortMemberPath="Kind">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="VerticalAlignment" Value="Center" />
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-                        <DataGridTextColumn Header="大小"
-                                            Width="76"
-                                            Binding="{Binding Converter={StaticResource FileSize}}"
-                                            SortMemberPath="Size">
-                            <DataGridTextColumn.HeaderStyle>
-                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource BrowserColumnHeader}">
-                                    <Setter Property="HorizontalContentAlignment" Value="Right" />
-                                </Style>
-                            </DataGridTextColumn.HeaderStyle>
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="HorizontalAlignment" Value="Right" />
-                                    <Setter Property="VerticalAlignment" Value="Center" />
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-                        <DataGridTextColumn x:Name="CreatedTimeColumn" Header="创建时间"
-                                            Width="116"
-                                            Binding="{Binding CreatedLocal, StringFormat={}{0:yyyy.MM.dd HH:mm}}"
-                                            SortMemberPath="CreatedLocal">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="VerticalAlignment" Value="Center" />
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-                        <DataGridTextColumn x:Name="ModifiedTimeColumn" Header="修改时间"
-                                            Width="116"
-                                            Binding="{Binding ModifiedLocal, StringFormat={}{0:yyyy.MM.dd HH:mm}}"
-                                            SortMemberPath="ModifiedLocal">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="VerticalAlignment" Value="Center" />
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-                        <!-- 日期层显示批次状态，批次层显示图片状态。 -->
-                        <DataGridTemplateColumn Header="标注状态"
-                                                Width="88"
-                                                SortMemberPath="AnnotationStatus"
-                                                Visibility="Collapsed">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Ellipse x:Name="Dot"
-                                                 Width="7" Height="7"
-                                                 Margin="0,0,6,0"
-                                                 VerticalAlignment="Center"
-                                                 Fill="Transparent" />
-                                        <TextBlock x:Name="StateText"
-                                                   Text="{Binding AnnotationStatus}"
-                                                   FontSize="11"
-                                                   VerticalAlignment="Center" />
-                                    </StackPanel>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding AnnotationStatus}" Value="已标注">
-                                            <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SuccessBrush}" />
-                                            <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding AnnotationStatus}" Value="未标注">
-                                            <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource WarningBrush}" />
-                                            <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource WarningBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding AnnotationStatus}" Value="未知">
-                                            <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SubtleBrush}" />
-                                            <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource SubtleBrush}" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-
-                <Border x:Name="EmptyState"
-                        Margin="0,26,0,0"
-                        Padding="0,36,0,0"
-                        Background="{DynamicResource SurfaceBrush}">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top">
-                        <TextBlock x:Name="EmptyText"
-                                   HorizontalAlignment="Center"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource MutedBrush}"
-                                   Text="连接后可浏览共享目录" />
-                        <Button x:Name="EmptyUploadButton"
-                                Margin="0,12,0,0"
-                                HorizontalAlignment="Center"
-                                Click="Upload_Click"
-                                Content="上传文件"
-                                Style="{StaticResource PrimaryButton}"
-                                Visibility="Collapsed" />
-                    </StackPanel>
+                                    <TextBlock Text="下载" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Border Style="{StaticResource BrowserToolbarDivider}" Margin="5,0"/>
+                            <Button x:Name="CopySelection" Style="{StaticResource BrowserNavButton}" Click="CopySelection_Click"
+                                    ToolTip="复制选中项 (Ctrl+C)" AutomationProperties.Name="复制选中项">
+                                <Grid Width="16" Height="16">
+                                    <Path Data="M4.7,4.8 H3.7 Q1.6,4.8 1.6,7 V12 Q1.6,14.3 4,14.3 H7.1 Q8.7,14.3 9.1,13.4"
+                                          Style="{StaticResource IconGlyph}" StrokeThickness="1"/>
+                                    <Border Width="8" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,2,0"
+                                            CornerRadius="2" Background="{DynamicResource AccentBrush}"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="ColumnButton" Style="{StaticResource BrowserNavButton}" Click="Columns_Click"
+                                    ToolTip="选择显示列" AutomationProperties.Name="选择显示列">
+                                <Grid Width="16" Height="16">
+                                    <Path Data="M2,3 H6 M2,6 H6 M2,9 H6 M2,12 H6" Style="{StaticResource IconGlyph}" StrokeThickness="1"/>
+                                    <Path Data="M10,3 H14 M10,6 H14 M10,9 H14 M10,12 H14" Style="{StaticResource IconGlyph}" StrokeThickness="1" Stroke="{DynamicResource AccentBrush}"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="StartAnnotationCommand" Visibility="Collapsed" Click="NgShortcut_Click"
+                                    Style="{StaticResource BrowserCommand}" IsEnabled="{Binding IsEnabled, ElementName=NgShortcut}"
+                                    ToolTip="{Binding ToolTip, ElementName=NgShortcut}" AutomationProperties.Name="开始标注">
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="{StaticResource FilesAnnotateImage}" Width="16" Height="16" Margin="0,0,5,0"/>
+                                    <TextBlock Text="开始标注" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </DockPanel>
                 </Border>
+                <Border x:Name="ListingPane">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Bottom">
+                            <Decorator x:Name="FooterSlot"/>
+                        </DockPanel>
+                        <Grid x:Name="FileArea"
+                              AllowDrop="True"
+                              DragOver="Grid_DragOver"
+                              Drop="Grid_Drop">
+                            <DataGrid x:Name="FileGrid"
+                                      AutoGenerateColumns="False"
+                                      BorderThickness="0"
+                                      ColumnHeaderStyle="{StaticResource BrowserColumnHeader}"
+                                      GridLinesVisibility="None"
+                                      IsReadOnly="True"
+                                      MouseDoubleClick="Grid_DoubleClick"
+                                      PreviewKeyDown="Grid_PreviewKeyDown"
+                                      SelectionMode="Extended"
+                                      Sorting="Grid_Sorting">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow" BasedOn="{StaticResource DataGridRowStyle}">
+                                        <Setter Property="BorderThickness" Value="0" />
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource DataGridCellStyle}">
+                                        <Setter Property="Padding" Value="8,0" />
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="名称" SortMemberPath="Name" Width="*" MinWidth="240">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Image Width="16" Height="16"
+                                                           Margin="0,0,6,0"
+                                                           VerticalAlignment="Center"
+                                                           Source="{Binding Converter={StaticResource FileIcon}}" />
+                                                    <TextBlock x:Name="EntryName" Grid.Column="1"
+                                                               VerticalAlignment="Center"
+                                                               Text="{Binding Name}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTipService.InitialShowDelay="650">
+                                                        <TextBlock.ToolTip>
+                                                            <ToolTip MaxWidth="390">
+                                                                <StackPanel DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ToolTip}}">
+                                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                                                    <StackPanel Margin="0,4,0,0">
+                                                                        <StackPanel.Style>
+                                                                            <Style TargetType="StackPanel">
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsDirectory}" Value="False">
+                                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </StackPanel.Style>
+                                                                        <TextBlock Text="{Binding ModifiedLocal, StringFormat=修改时间：{0:yyyy.MM.dd HH:mm}}" />
+                                                                        <TextBlock Text="{Binding AnnotationStatus, StringFormat=标注状态：{0}}">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock">
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding AnnotationStatus}" Value="">
+                                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                    </StackPanel>
+                                                                </StackPanel>
+                                                            </ToolTip>
+                                                        </TextBlock.ToolTip>
+                                                    </TextBlock>
+                                                </Grid>
+                                                <DataTemplate.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding IsImage}" Value="True" />
+                                                            <Condition Binding="{Binding AnnotationStatus}" Value="已标注" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter TargetName="EntryName" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                    </MultiDataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
 
-                <local:NgOverviewView x:Name="NgOverviewPanel" Visibility="Collapsed" />
+                                    <DataGridTextColumn Header="类型"
+                                                        Width="64"
+                                                        Binding="{Binding Converter={StaticResource FileKind}}"
+                                                        SortMemberPath="Kind">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
 
-            </Grid>
+                                    <DataGridTextColumn Header="大小"
+                                                        Width="76"
+                                                        Binding="{Binding Converter={StaticResource FileSize}}"
+                                                        SortMemberPath="Size">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource BrowserColumnHeader}">
+                                                <Setter Property="HorizontalContentAlignment" Value="Right" />
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+
+                                    <DataGridTextColumn x:Name="CreatedTimeColumn" Header="创建时间"
+                                                        Width="116"
+                                                        Binding="{Binding CreatedLocal, StringFormat={}{0:yyyy.MM.dd HH:mm}}"
+                                                        SortMemberPath="CreatedLocal">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+
+                                    <DataGridTextColumn x:Name="ModifiedTimeColumn" Header="修改时间"
+                                                        Width="116"
+                                                        Binding="{Binding ModifiedLocal, StringFormat={}{0:yyyy.MM.dd HH:mm}}"
+                                                        SortMemberPath="ModifiedLocal">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+
+                                    <!-- 日期层显示批次状态，批次层显示图片状态。 -->
+                                    <DataGridTemplateColumn Header="标注状态"
+                                                            Width="88"
+                                                            SortMemberPath="AnnotationStatus"
+                                                            Visibility="Collapsed">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse x:Name="Dot"
+                                                             Width="7" Height="7"
+                                                             Margin="0,0,6,0"
+                                                             VerticalAlignment="Center"
+                                                             Fill="Transparent" />
+                                                    <TextBlock x:Name="StateText"
+                                                               Text="{Binding AnnotationStatus}"
+                                                               FontSize="11"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding AnnotationStatus}" Value="已标注">
+                                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                                        <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding AnnotationStatus}" Value="未标注">
+                                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource WarningBrush}" />
+                                                        <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding AnnotationStatus}" Value="未知">
+                                                        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource SubtleBrush}" />
+                                                        <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource SubtleBrush}" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <Border x:Name="EmptyState"
+                                    Margin="0,26,0,0"
+                                    Padding="0,36,0,0"
+                                    Background="{DynamicResource SurfaceBrush}">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top">
+                                    <TextBlock x:Name="EmptyText"
+                                               HorizontalAlignment="Center"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource MutedBrush}"
+                                               Text="连接后可浏览共享目录" />
+                                    <Button x:Name="EmptyUploadButton"
+                                            Margin="0,12,0,0"
+                                            HorizontalAlignment="Center"
+                                            Click="Upload_Click"
+                                            Content="上传文件"
+                                            Style="{StaticResource PrimaryButton}"
+                                            Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+
+                            <local:NgOverviewView x:Name="NgOverviewPanel" Visibility="Collapsed" />
+
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </DockPanel>
         </Grid>
     </DockPanel>
 </UserControl>

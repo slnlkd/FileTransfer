@@ -154,9 +154,15 @@ public sealed class RemoteFileClient(string host, int port)
             throw new IOException("服务端返回的更新包文件名无效");
         return new RemoteUpdateInfo(response.Version, response.Stage, response.Sha256, response.Length, response.Text ?? "");
     }
-    public async Task DownloadUpdateAsync(RemoteUpdateInfo info, string destination, IProgress<double>? progress = null, CancellationToken ct = default)
+    public Task DownloadUpdateAsync(RemoteUpdateInfo info, string destination, IProgress<double>? progress = null, CancellationToken ct = default)
+        => DownloadPackageAsync("update-download", info, destination, progress, ct);
+
+    public Task DownloadClassicAsync(string destination, IProgress<double>? progress = null, CancellationToken ct = default)
+        => DownloadPackageAsync(ClassicClientRelease.Command, ClassicClientRelease.Info, destination, progress, ct);
+
+    private async Task DownloadPackageAsync(string command, RemoteUpdateInfo info, string destination, IProgress<double>? progress, CancellationToken ct)
     {
-        var request = new RemoteRequest("update-download", Protocol: RemoteProtocol.Version);
+        var request = new RemoteRequest(command, Protocol: RemoteProtocol.Version);
         var log = Log.ForContext("RequestId", request.RequestId).ForContext("UpdateVersion", info.Version);
         destination = Path.GetFullPath(destination);
         string temp = destination + "." + Guid.NewGuid().ToString("N") + ".part";

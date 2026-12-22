@@ -139,6 +139,7 @@ internal static class Program
         window.Closed += (_, _) => closed.TrySetResult();
         window.Show();
         await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        if (window is Transfer.Client.MainWindow) ServerTabsChecks.CaptureStandalone(window, "transfer.png");
         if (start)
         {
             var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);

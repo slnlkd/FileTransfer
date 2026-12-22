@@ -80,7 +80,7 @@ internal static partial class RemoteWindowChecks
         Console.WriteLine("通过：提交和撤销等待期间禁止切图及筛选，收到结果后正常关闭且仅写入一次");
     }
 
-    private sealed class GatedAnnotationRepository(IAnnotationRepository inner) : IAnnotationRepository, IAnnotationStatisticsRepository
+    internal sealed class GatedAnnotationRepository(IAnnotationRepository inner) : IAnnotationRepository, IAnnotationStatisticsRepository
     {
         public TaskCompletionSource? DictionaryRelease { get; init; }
         public Func<CancellationToken, Task>? BeforeReportAsync { get; set; }

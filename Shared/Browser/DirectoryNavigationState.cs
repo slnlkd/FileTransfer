@@ -27,6 +27,10 @@ public sealed class DirectoryNavigationState(Func<DateTime>? utcNow = null) : ID
     private string? filter;
     private int cacheVersion;
     private bool navigating, disposed;
+    private readonly List<string> history = [];
+    private int position = -1;
+    public string? BackPath => position > 0 ? history[position - 1] : null;
+    public string? ForwardPath => position + 1 < history.Count ? history[position + 1] : null;
     public event Action<RemoteEntry[]>? PageReceived;
     public string Path { get; private set; } = "";
     public string? RootName { get; private set; }
@@ -44,6 +48,8 @@ public sealed class DirectoryNavigationState(Func<DateTime>? utcNow = null) : ID
         session.Cancel(); session.Dispose(); session = new();
         navigation?.Cancel(); navigation?.Dispose(); navigation = null;
         client = endpoint;
+        history.Clear();
+        position = -1;
         Version++;
         ListingVersion++;
         Path = ""; RootName = null; Entries = []; Total = 0; AllLoaded = true;
@@ -54,9 +60,11 @@ public sealed class DirectoryNavigationState(Func<DateTime>? utcNow = null) : ID
 
     public void InvalidateCache() { cacheVersion++; cache.Clear(); reads.Clear(); }
 
-    public async Task<RemoteResponse?> NavigateAsync(string path, string? value, CancellationToken ct = default)
+    public async Task<RemoteResponse?> NavigateAsync(string path, string? value, CancellationToken ct = default, int historyOffset = 0)
     {
         var endpoint = client ?? throw new IOException("请先连接服务端");
+        if (historyOffset != 0 && (historyOffset switch { -1 => BackPath, 1 => ForwardPath, _ => null }) != path)
+            return null;
         navigation?.Cancel(); navigation?.Dispose();
         var cancel = navigation = CancellationTokenSource.CreateLinkedTokenSource(session.Token, ct);
         int version = ++Version;
@@ -69,6 +77,15 @@ public sealed class DirectoryNavigationState(Func<DateTime>? utcNow = null) : ID
             ct.ThrowIfCancellationRequested();
             if (cancel.IsCancellationRequested || version != Version || !ReferenceEquals(client, endpoint)) return null;
             var page = response.Entries ?? [];
+            // 只记录真正接收的首屏；刷新、取消、失败及过期回包均不改变历史。
+            if (historyOffset != 0) position += historyOffset;
+            else if (position < 0 || Path != path)
+            {
+                history.RemoveRange(position + 1, history.Count - position - 1);
+                history.Add(path);
+                if (history.Count > 100) history.RemoveAt(0);
+                position = history.Count - 1;
+            }
             Path = path; filter = value; RootName = response.RootName;
             ListingVersion++;
             Entries = new(page);

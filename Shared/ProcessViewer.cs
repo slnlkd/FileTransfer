@@ -39,7 +39,7 @@ public sealed class ProcessViewer : Window
     {
         ThemeLoader.Apply(this);
         this.client = client; this.path = path;
-        Title = "程序运行状态 · " + path;
+        Title = "程序运行状态 · " + path + " · " + RemoteEndpointLabel.Format(client.Host, client.Port);
         Width = 740; Height = 330; MinWidth = 560; MinHeight = 280;
         Background = ThemeBrush("CanvasBrush", Color.FromRgb(0xF3, 0xF3, 0xF3));
         Foreground = ThemeBrush("InkBrush", Color.FromRgb(0x1F, 0x1F, 0x1F));

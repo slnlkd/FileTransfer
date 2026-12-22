@@ -26,7 +26,7 @@ internal sealed class ReleaseMessageWindow : Window
         SetResourceReference(FontFamilyProperty, "UiFontFamily");
         FontSize = 12;
 
-        var content = new StackPanel { Margin = new Thickness(12) };
+        var content = new StackPanel { Margin = new Thickness(16) };
         content.Children.Add(new TextBlock { Text = $"客户端 {version}", FontWeight = FontWeights.SemiBold });
         var target = new TextBlock { Text = server, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
         target.SetResourceReference(ForegroundProperty, "MutedBrush");
@@ -40,7 +40,7 @@ internal sealed class ReleaseMessageWindow : Window
         if (confirm)
         {
             var cancel = CreateButton("取消", "FormButton");
-            cancel.Margin = new Thickness(0, 0, 6, 0);
+            cancel.Margin = new Thickness(0, 0, 8, 0);
             cancel.IsCancel = true;
             actions.Children.Add(cancel);
         }

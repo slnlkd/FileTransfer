@@ -69,7 +69,16 @@ public sealed class LogViewer : Window
         DockPanel.SetDock(toolbar, Dock.Top); layout.Children.Add(toolbar);
         DockPanel.SetDock(status, Dock.Bottom); layout.Children.Add(status);
         status.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-        layout.Children.Add(body); Content = layout;
+        var pane = new Border
+        {
+            Margin = new Thickness(8, 0, 8, 0), Padding = new Thickness(4),
+            CornerRadius = (CornerRadius)FindResource("PanelCornerRadius"),
+            BorderThickness = new Thickness(1), Child = body
+        };
+        pane.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+        pane.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        layout.Children.Add(pane);
+        Content = layout;
         Loaded += (_, _) => RefreshFiles();
         Closed += (_, _) => { closed = true; loading?.Cancel(); };
     }

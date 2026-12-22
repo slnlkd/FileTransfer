@@ -24,9 +24,35 @@ internal static class BrowserStateChecks
         old.SetResult(Response("old/child"));
         Check(await first is null && state.Path == "new" && state.Entries.Single().Path == "new/child", "旧导航不能覆盖新目录");
         Check(requests[0].Take == 500, "首屏分页大小必须保持 500");
+        Check(state.BackPath == null, "过期导航不能进入历史");
+        await state.NavigateAsync("child", null);
+        await state.NavigateAsync("child", "ng");
+        Check(state.BackPath == "new", "刷新和改变筛选不能重复记录历史");
+        await state.NavigateAsync("new", null, historyOffset: -1);
+        Check(state.Path == "new" && state.ForwardPath == "child", "后退应保留前进路径");
+        await state.NavigateAsync("child", null, historyOffset: 1);
+        await state.NavigateAsync("new", null, historyOffset: -1);
+        await state.NavigateAsync("branch", null);
+        Check(state.ForwardPath == null && state.BackPath == "new", "新路径应替换前进分支");
+        bool unavailable = false;
+        state.SetClient(new FakeDirectoryClient((request, _) => unavailable
+            ? Task.FromException<RemoteResponse>(new System.IO.IOException("目录暂不可用"))
+            : Task.FromResult(Response(request.Path))));
+        await state.NavigateAsync("", null);
+        await state.NavigateAsync("folder", null);
+        unavailable = true;
+        try
+        {
+            await state.NavigateAsync("", null, historyOffset: -1);
+            throw new Exception("后退失败不能被吞掉");
+        }
+        catch (System.IO.IOException) { }
+        Check(state.Path == "folder" && state.BackPath == "" && state.ForwardPath == null,
+            "后退失败必须保留原列表和可重试的历史位置");
         var failed = new TaskCompletionSource<RemoteResponse>();
         state.SetClient(new FakeDirectoryClient((request, _) => request.Path == "fail" ? failed.Task : Task.FromResult(Response("ok"))));
         var failedNavigation = state.NavigateAsync("fail", null);
+        Check(state.BackPath == null && state.ForwardPath == null, "重连必须清除上一会话历史");
         await state.NavigateAsync("ok", null);
         failed.SetException(new InvalidOperationException("旧请求错误"));
         Check(await failedNavigation is null && state.Path == "ok", "旧导航失败不能影响当前目录或状态");

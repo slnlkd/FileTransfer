@@ -117,9 +117,8 @@ internal static partial class RemoteWindowChecks
                 throw new Exception("普通关闭标注窗口时不应自动定位下一批");
             if (Volatile.Read(ref overviewRequests) != initialRequests)
                 throw new Exception("普通关闭标注窗口不应重查 NG 总览");
-            ((RadioButton)NgPart(browser, "NgPendingFilter")).IsChecked = true;
             await FlushAsync(browser);
-            first = FindButton(overview, "标注批次 1") ?? throw new Exception("未标注筛选丢失首个批次");
+            first = FindButton(overview, "标注批次 1") ?? throw new Exception("总览丢失首个批次");
             first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             int successfulWrites = 0;
             foreach (var (current, next) in new[] { ("1", "3"), ("3", "4"), ("4", "") })
@@ -156,7 +155,7 @@ internal static partial class RemoteWindowChecks
                 var scroll = (ScrollViewer)NgPart(browser, "NgOverviewScroll");
                 var bounds = nextButton.TransformToAncestor(scroll).TransformBounds(new Rect(nextButton.RenderSize));
                 if (!nextButton.IsVisible || bounds.Top < -1 || bounds.Bottom > scroll.ActualHeight + 1)
-                    throw new Exception("下一批卡片应自动展开并滚动到可见区域");
+                    throw new Exception($"下一批卡片应自动展开并滚动到可见区域 bounds={bounds}, scroll={scroll.ActualHeight}, view={overview.ActualHeight}, offset={scroll.VerticalOffset}");
                 nextButton.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(host), 0, Key.Enter)
                     { RoutedEvent = Keyboard.KeyDownEvent });
             }
@@ -263,6 +262,7 @@ internal static partial class RemoteWindowChecks
             if (host.OwnedWindows.OfType<ImageViewer>().Single() != viewer) throw new Exception("重复标注打开了另一个窗口");
             await WaitAsync(() => FindImage(viewer)?.Source is not null);
             CheckAnnotationInputs(viewer);
+            ServerTabsChecks.CaptureStandalone(viewer, "form.png");
             if (FindDescendant<AnnotationPanel>(viewer) is null)
                 throw new Exception("标注表单应由独立 AnnotationPanel 承担");
             await WaitAsync(() => FindButton(viewer, "添加到备注：预置备注") is not null);
@@ -546,44 +546,21 @@ internal static partial class RemoteWindowChecks
             var machine = (await endpoint.CallAsync(new("list"))).Entries!.Single(item => item.Name == "A601");
             await browser.OpenAsync(machine);
             var overviewDays = (ItemsControl)NgPart(browser, "NgOverviewDays");
-            var pendingFilter = (RadioButton)NgPart(browser, "NgPendingFilter");
-            void CheckFilterCounts(string all, string pendingCount, string done)
-            {
-                string? Count(string name) => (NgPart(browser, name) as System.Windows.Documents.Run)?.Text.Trim();
-                if (Count("NgAllCount") != all || Count("NgPendingCount") != pendingCount || Count("NgDoneCount") != done)
-                    throw new Exception($"状态筛选应显示查询范围内的批次数量（全部 {all}、未标注 {pendingCount}、已标注 {done}）");
-            }
             await WaitAsync(() => overview.IsVisible && overviewDays.Items.Count == 1);
             await FlushAsync(overview);
-            CheckFilterCounts("2", "1", "1");
             static bool HasStatusMark(Panel panel, bool completed)
             {
                 var mark = panel.Children.OfType<Control>().SingleOrDefault();
                 if (mark is null) return false;
                 mark.ApplyTemplate();
-                return mark.Template.FindName("Dot", mark) is System.Windows.Shapes.Ellipse { Fill: not null, Stroke: null }
-                    && (mark.Template.FindName("Check", mark) is System.Windows.Shapes.Path) == completed;
+                return mark.Template.FindName(completed ? "Check" : "Clock", mark)
+                    is System.Windows.Shapes.Path { Stroke: not null, Visibility: Visibility.Visible };
             }
-            foreach (var (name, label, count) in new[] { ("NgAllFilter", "全部", 2), ("NgPendingFilter", "未标注", 1), ("NgDoneFilter", "已标注", 1) })
-            {
-                var statusFilter = (RadioButton)NgPart(browser, name);
-                if (!Equals(statusFilter.ToolTip, label) || statusFilter.Content is not StackPanel filterContent
-                    || !filterContent.Children.OfType<TextBlock>().Any(text => text.Text == $"{label} {count}")
-                    || !filterContent.Children.OfType<System.Windows.Shapes.Path>().Any(glyph => name == "NgAllFilter"
-                        || (glyph.Data.ToString() == statusFilter.FindResource(name == "NgDoneFilter"
-                                ? "IconAnnotationDoneGeometry" : "IconAnnotationPendingGeometry").ToString()
-                            && glyph.Stroke == statusFilter.FindResource(name == "NgDoneFilter"
-                                ? "SuccessBrush" : "AnnotationActionBrush"))))
-                    throw new Exception($"「{label}」筛选应同时显示图标、状态文字和数量");
-            }
-            pendingFilter.IsChecked = true;
-            await FlushAsync(overview);
-            CheckFilterCounts("2", "1", "1");
             var pending = FindTextBlock(overview, "1004") ?? throw new Exception("机台总览应显示未标注的 NG 批次");
-            if (!pending.IsVisible || FindTextBlock(overview, "1001") is not null)
-                throw new Exception("仅看未标注应隐藏已标注批次并展开首个日期");
+            if (!pending.IsVisible || FindTextBlock(overview, "1001") is not { IsVisible: true })
+                throw new Exception("总览应同时展示两种标注状态");
             var batchButton = FindButton(overview, "标注批次 1004") ?? throw new Exception("总览应支持点击整个批次卡片");
-            if (batchButton.Content is not DockPanel batchContent
+            if (batchButton.Content is not Grid batchContent
                 || !HasStatusMark(batchContent, completed: false)
                 || System.Windows.Automation.AutomationProperties.GetHelpText(batchButton) != "未标注"
                 || FindTextBlock(batchButton, "1004") is null || FindTextBlock(batchButton, "未标注") is not null
@@ -600,16 +577,13 @@ internal static partial class RemoteWindowChecks
             SelectAnnotationOption(viewer, "categoryPicker", "测试归类");
             SelectAnnotationOption(viewer, "planPicker", "测试方案");
             FindButtonByContent(viewer, "提交标注")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await WaitAsync(() => !viewer.IsVisible && overviewDays.Items.Count == 0 && overview.IsEnabled);
-            if (pendingFilter.IsChecked != true) throw new Exception("提交标注后应保留未标注筛选");
-            CheckFilterCounts("2", "0", "2");
-            ((RadioButton)NgPart(browser, "NgAllFilter")).IsChecked = true;
+            await WaitAsync(() => !viewer.IsVisible && overviewDays.Items.Count == 1 && overview.IsEnabled);
             await FlushAsync(overview);
             if (!FindTextBlocks(overview).Any(text => text.IsVisible && text.Text == "2/2")
                 || FindTextBlock(overview, "1004") is not { IsVisible: true })
                 throw new Exception("总览应保留日期的展开状态并更新已标注计数");
             var completedButton = FindButton(overview, "标注批次 1004");
-            if (completedButton?.Content is not DockPanel completedBatch
+            if (completedButton?.Content is not Grid completedBatch
                 || !HasStatusMark(completedBatch, completed: true))
                 throw new Exception("提交后的卡片应显示实心圆内的对勾");
             OpenContext(completedButton);
@@ -638,8 +612,7 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => !viewer.IsVisible && overview.IsEnabled
                 && FindButton(overview, "标注批次 1004") is { } revertedBatch
                 && System.Windows.Automation.AutomationProperties.GetHelpText(revertedBatch) == "未标注");
-            CheckFilterCounts("2", "1", "1");
-            if (FindButton(overview, "标注批次 1001")?.Content is not DockPanel retainedBatch
+            if (FindButton(overview, "标注批次 1001")?.Content is not Grid retainedBatch
                 || !HasStatusMark(retainedBatch, completed: true))
                 throw new Exception("撤销 1004 的最后一张标注后，其他批次应保持已标注");
             var showProgress = (Button?)browser.FindName("NgOverviewOpenButton") ?? throw new Exception("缺少 NG 标注进度入口");
@@ -664,10 +637,8 @@ internal static partial class RemoteWindowChecks
             startInput.SelectedDate = null;
             var query = FindButton(overview, "查询") ?? throw new Exception("总览缺少查询入口");
             query.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            pendingFilter.IsChecked = true;
             if (overviewDays.Items.Count != 0 || !overviewMessage.Text.Contains("有效日期"))
-                throw new Exception("无效日期查询后切换筛选应保留错误提示并清除旧结果");
-            CheckFilterCounts("", "", "");
+                throw new Exception("无效日期查询后应保留错误提示并清除旧结果");
             var today = DateTime.Today;
             var yesterday = today.AddDays(-1);
             Directory.CreateDirectory(Path.Combine(root, "A601", yesterday.ToString("yyyyMMdd")));
@@ -680,15 +651,16 @@ internal static partial class RemoteWindowChecks
                     observed.TrySetResult((start, end));
                     return Task.FromResult(Array.Empty<RemoteBatchKey>());
                 };
+                ((Button)NgPart(browser, "RangeButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await FlushAsync(overview);
                 var preset = FindButton(overview, label) ?? throw new Exception("总览缺少日期快捷筛选：" + label);
                 preset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var range = await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await WaitAsync(() => !browser.IsBusy);
                 if (range.Start != expectedStart || range.End != expectedEnd.AddDays(1)
                     || startInput.SelectedDate != expectedStart
-                    || ((DatePicker)NgPart(browser, "NgEndDate")).SelectedDate != expectedEnd
-                    || pendingFilter.IsChecked != true)
-                    throw new Exception("日期快捷筛选应立即查询正确范围，并保留标注状态筛选：" + label);
+                    || ((DatePicker)NgPart(browser, "NgEndDate")).SelectedDate != expectedEnd)
+                    throw new Exception("日期快捷筛选应立即查询正确范围：" + label);
                 if (!System.Windows.Controls.Primitives.Selector.GetIsSelected(preset)
                     || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser,
                         label == "今天" ? "NgLastWeekButton" : "NgTodayButton")))
@@ -697,20 +669,19 @@ internal static partial class RemoteWindowChecks
                 var queryControls = new Control[]
                 {
                     startInput, (DatePicker)NgPart(browser, "NgEndDate"), query, preset,
-                    (RadioButton)NgPart(browser, "NgAllFilter"), pendingFilter,
-                    (RadioButton)NgPart(browser, "NgDoneFilter")
                 };
                 if (queryControls.Any(control => Math.Abs(control.ActualHeight - 30) > 0.5))
-                    throw new Exception("查询输入框、操作按钮和状态筛选应统一为 30 个逻辑像素高");
+                    throw new Exception("查询输入框、操作按钮应统一为 30 个逻辑像素高");
             }
             await CheckDatePreset("今天", today, today);
+            await CheckDatePreset("近 3 天", yesterday.AddDays(-2), yesterday);
             await CheckDatePreset("近 7 天", yesterday.AddDays(-6), yesterday);
             // 用相对日期，避免写死某天时正好落在「近 7 天」的起始日上（原写法在 2026-11-25 会误判）。
             startInput.SelectedDate = today.AddDays(-3);
             if (System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgTodayButton"))
                 || System.Windows.Controls.Primitives.Selector.GetIsSelected((Button)NgPart(browser, "NgLastWeekButton")))
                 throw new Exception("手动编辑为自定义日期范围后应取消快捷范围高亮");
-            Console.WriteLine("通过：机台 NG 总览、按状态筛选、直接提交标注并刷新日期计数");
+            Console.WriteLine("通过：机台 NG 总览、混合标注状态、直接提交标注并刷新日期计数");
             Console.WriteLine("通过：通过两个加号新增字典，自动选中新值并刷新下拉选项");
             Console.WriteLine("通过：已标注图片可一次撤销全部记录，关窗后刷新列表");
             Console.WriteLine("通过：日期目录单选、标注窗口只开一个、显示目录标题、提交后关闭并刷新列表");
@@ -786,7 +757,8 @@ internal static partial class RemoteWindowChecks
             throw new Exception("新增按钮的加号应在方块正中央");
         add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var popup = AnnotationPopup(viewer);
-        if (popup.Child is not Border { CornerRadius.TopLeft: 6, BorderThickness.Left: 1 })
+        if (popup.Child is not Border { CornerRadius.TopLeft: 8, BorderThickness.Left: 1 } surface
+            || surface.CornerRadius != (CornerRadius)viewer.FindResource("PanelCornerRadius"))
             throw new Exception("标注字典弹窗应使用统一圆角和细边框");
         if (((Border)popup.Child).Background is not SolidColorBrush popupBackground
             || popupBackground.Color != ((SolidColorBrush)viewer.FindResource("SurfaceBrush")).Color)

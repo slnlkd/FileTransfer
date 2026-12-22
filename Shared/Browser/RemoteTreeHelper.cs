@@ -21,7 +21,7 @@ internal static class RemoteTreeHelper
         return null;
     }
 
-    public static FrameworkElement CreateNodeHeader(FrameworkElement owner, RemoteEntry entry)
+    public static FrameworkElement CreateNodeHeader(FrameworkElement owner, RemoteEntry entry, bool filesRoot = false)
     {
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -33,12 +33,14 @@ internal static class RemoteTreeHelper
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (owner.FindResource("FileIcon") is FileIconConverter converter)
+        if (filesRoot) icon.Source = (ImageSource)owner.FindResource("FilesDriveImage");
+        else if (owner.FindResource("FileIcon") is FileIconConverter converter)
             icon.Source = converter.Convert(entry, typeof(ImageSource), null!, CultureInfo.InvariantCulture) as ImageSource;
         grid.Children.Add(icon);
         var text = new TextBlock
         {
-            Text = entry.Name,
+            Text = filesRoot ? "共享目录" : entry.Name,
+            FontWeight = filesRoot ? FontWeights.SemiBold : FontWeights.Normal,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             ToolTip = entry.Name

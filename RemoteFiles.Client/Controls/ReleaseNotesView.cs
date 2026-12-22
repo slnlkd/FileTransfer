@@ -28,18 +28,18 @@ public sealed class ReleaseNotesView : RichTextBox
 
     private void Render()
     {
-        var document = new FlowDocument { PagePadding = new Thickness(0), FontSize = 12 };
+        var document = new FlowDocument { PagePadding = new Thickness(0), FontSize = 12, LineHeight = 18 };
         document.SetResourceReference(TextElement.ForegroundProperty, "MutedBrush");
         document.SetResourceReference(TextElement.FontFamilyProperty, "UiFontFamily");
         foreach (var line in ReleaseNotesFormatting.Parse(Text))
         {
-            var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 3) };
+            var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 4) };
             foreach (var part in line)
             {
                 var run = new Run(part.Text);
                 if (part.Bold)
                 {
-                    run.FontWeight = FontWeights.Bold;
+                    run.FontWeight = FontWeights.SemiBold;
                     run.SetResourceReference(TextElement.ForegroundProperty, "InkBrush");
                 }
                 paragraph.Inlines.Add(run);

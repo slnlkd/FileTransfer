@@ -10,20 +10,35 @@
         Background="{DynamicResource CanvasBrush}"
         Foreground="{DynamicResource InkBrush}"
         FontFamily="{DynamicResource UiFontFamily}"
-        FontSize="12"
+        FontSize="{StaticResource FilesBodySize}"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="43" ResizeBorderThickness="6" GlassFrameThickness="0"
+                      CornerRadius="8" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme/Controls.xaml" />
                 <ResourceDictionary Source="Controls/EditableToolbarComboBox.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="CaptionCommand" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                <Setter Property="Width" Value="46"/>
+                <Setter Property="Height" Value="32"/>
+                <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+                <Setter Property="FontSize" Value="10"/>
+                <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+                <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            </Style>
             <Style x:Key="ConnectToolbarButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}" />
-            <Style x:Key="WindowActionButton" TargetType="Button" BasedOn="{StaticResource RoundIconButton}">
-                <Setter Property="Width" Value="{StaticResource ToolbarControlHeight}" />
-                <Setter Property="Height" Value="{StaticResource ToolbarControlHeight}" />
+            <Style x:Key="WindowActionButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}">
+                <Setter Property="Width" Value="{StaticResource FilesCommandSize}" />
+                <Setter Property="Height" Value="{StaticResource FilesCommandSize}" />
+                <Setter Property="Padding" Value="0" />
                 <Setter Property="Margin" Value="0,0,2,0" />
             </Style>
             <Style x:Key="ConnectPrimaryButton" TargetType="Button" BasedOn="{StaticResource ConnectToolbarButton}">
@@ -34,8 +49,8 @@
                 <Setter Property="AutomationProperties.Name" Value="连接" />
             </Style>
             <Style x:Key="ReconnectIconButton" TargetType="Button" BasedOn="{StaticResource ConnectToolbarButton}">
-                <Setter Property="Width" Value="{StaticResource ToolbarControlHeight}" />
-                <Setter Property="MinWidth" Value="{StaticResource ToolbarControlHeight}" />
+                <Setter Property="Width" Value="{StaticResource FilesCommandSize}" />
+                <Setter Property="MinWidth" Value="{StaticResource FilesCommandSize}" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="ToolTip" Value="重新连接所选服务端" />
                 <Setter Property="AutomationProperties.Name" Value="重新连接" />
@@ -47,89 +62,225 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Style x:Key="ChooserPrimaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                <Setter Property="Height" Value="{StaticResource FilesCommandSize}" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FilesFocus}" />
+                <Setter Property="FontSize" Value="{StaticResource FilesBodySize}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="Root" RenderTransformOrigin="0.5,0.5">
+                                <Grid.RenderTransform>
+                                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                                </Grid.RenderTransform>
+                                <Border Background="{TemplateBinding Background}" CornerRadius="6"
+                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
+                                <Border x:Name="StateOverlay" CornerRadius="6" Background="Transparent" IsHitTestVisible="False" />
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="StateOverlay" Property="Background" Value="{DynamicResource HoverOverlayBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="StateOverlay" Property="Background" Value="{DynamicResource PressedOverlayBrush}" />
+                                    <Setter TargetName="Root" Property="RenderTransform">
+                                        <Setter.Value>
+                                            <ScaleTransform ScaleX="0.98" ScaleY="0.98" />
+                                        </Setter.Value>
+                                    </Setter>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="AddServerButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}">
+                <Setter Property="Width" Value="{StaticResource FilesCommandSize}" />
+                <Setter Property="Height" Value="{StaticResource FilesCommandSize}" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="1,9,0,0" />
+                <Setter Property="VerticalAlignment" Value="Top" />
+                <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FilesFocus}" />
+            </Style>
+            <Style x:Key="ServerTabCloseButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+                <Setter Property="Width" Value="32" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FilesFocus}" />
+                <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            </Style>
+            <Style x:Key="ServerChooserItemStyle" TargetType="ListBoxItem">
+                <Setter Property="FocusVisualStyle" Value="{StaticResource FilesFocus}" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,1" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="Row" Background="Transparent" CornerRadius="4" MinHeight="38"
+                                    Padding="8,4" SnapsToDevicePixels="True">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="Mark" Grid.ColumnSpan="3" Width="2.5" Height="16"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Background="{DynamicResource AccentBrush}" CornerRadius="2"
+                                            Visibility="Collapsed" IsHitTestVisible="False" />
+                                    <ContentPresenter Grid.ColumnSpan="3" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource RowHoverBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource SelectionBrush}" />
+                                    <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
 
-    <DockPanel Background="{DynamicResource CanvasBrush}">
-        <!-- 连接设置与窗口级命令。 -->
-        <Border DockPanel.Dock="Top"
-                Padding="{StaticResource BrowserToolbarPadding}"
-                Background="{DynamicResource HeaderBrush}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Margin="0,0,8,0" FontSize="11"
-                               VerticalAlignment="Center"
-                               Foreground="{DynamicResource MutedBrush}"
-                               Text="服务端" />
-                    <ComboBox x:Name="EndpointBox" Width="196" Height="{StaticResource ToolbarControlHeight}" VerticalAlignment="Center"
-                              IsEditable="True" IsTextSearchEnabled="False" MaxDropDownHeight="260"
-                              Style="{StaticResource EditableToolbarComboBox}"
-                              AutomationProperties.Name="服务端地址和端口"
-                              ToolTip="选择或输入地址和端口，例如 10.100.40.181:9501"
-                              PreviewKeyDown="EndpointBox_PreviewKeyDown" />
-                    <Ellipse x:Name="ConnectionDot" Width="6" Height="6" Margin="10,0,6,0" VerticalAlignment="Center"
-                             Fill="{DynamicResource MutedBrush}" />
-                    <TextBlock x:Name="ConnectionText" VerticalAlignment="Center" FontSize="11"
-                               Foreground="{DynamicResource MutedBrush}" Text="未连接" />
-                    <Button x:Name="ConnectButton"
-                            Margin="6,0,0,0"
-                            VerticalAlignment="Center"
-                            Click="Connect_Click"
-                            Content="连接"
-                            Style="{StaticResource ConnectPrimaryButton}" />
-                </StackPanel>
-                <StackPanel x:Name="WindowActions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="UpdateBadge"
-                            Margin="0,0,2,0"
-                            Height="{StaticResource ToolbarControlHeight}"
-                            Click="UpdateBadge_Click"
-                            Style="{StaticResource UpdateIconButton}"
-                            AutomationProperties.Name="下载并安装更新"
-                            ToolTip="发现新版本，点击更新"
-                            Visibility="Collapsed">
-                        <Path Data="{StaticResource IconDownloadGeometry}" Style="{StaticResource IconGlyph}" />
-                    </Button>
-                    <Button Margin="0,0,2,0"
-                            Click="AnnotationReport_Click"
-                            Style="{StaticResource WindowActionButton}"
-                            AutomationProperties.Name="标注报表"
-                            ToolTip="标注报表">
-                        <Path Data="M3,2 H13 V14 H3 Z M3,6 H13 M3,10 H13 M7,6 V14" Style="{StaticResource IconGlyph}" />
-                    </Button>
-                    <Button Margin="0,0,2,0"
-                            Click="NgImageExport_Click"
-                            Style="{StaticResource WindowActionButton}"
-                            AutomationProperties.Name="导出 NG 图片"
-                            ToolTip="导出 NG 图片">
-                        <Path Data="M9,13.5 H2.5 V3 H13.5 V8 M2.5,10 L5.5,7 L8.5,10 M9,5.5 H9.01 M12,9.5 V14 M10,12 L12,14 L14,12"
-                              Style="{StaticResource IconGlyph}" />
-                    </Button>
-                    <Button x:Name="ThemeButton"
-                            Margin="0,0,2,0"
-                            Click="Theme_Click"
-                            Style="{StaticResource WindowActionButton}"
-                            AutomationProperties.Name="切换日间或夜间模式"
-                            ToolTip="切换到夜间模式">
-                        <Path x:Name="ThemeIcon" Data="{StaticResource IconMoonGeometry}" Style="{StaticResource IconGlyph}" />
-                    </Button>
-                    <Button Click="Logs_Click"
-                            Style="{StaticResource WindowActionButton}"
-                            AutomationProperties.Name="查看日志"
-                            ToolTip="查看日志">
-                        <Path Data="{StaticResource IconLogsGeometry}" Style="{StaticResource IconGlyph}" />
-                    </Button>
-                </StackPanel>
-            </Grid>
-        </Border>
+    <Grid x:Name="Shell" Background="{DynamicResource CanvasBrush}">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                        <Setter Property="Margin" Value="{x:Static SystemParameters.WindowResizeBorderThickness}"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="43"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-        <!-- 底部状态栏：左侧操作反馈，右侧选择与传输进度。 -->
-        <Border DockPanel.Dock="Bottom"
+        <!-- 标题带：侧栏开关、服务器标签、加号、拖动留白和系统按钮。 -->
+        <Grid x:Name="TitleBar" Background="{DynamicResource TabStripBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="SidebarToggle" Grid.Column="0" Width="34" Margin="2,9,2,0" Style="{StaticResource WindowActionButton}"
+                    WindowChrome.IsHitTestVisibleInChrome="True" Click="Sidebar_Click"
+                    ToolTip="展开或收起侧栏" AutomationProperties.Name="切换侧栏">
+                <Path Style="{StaticResource IconGlyph}" StrokeThickness="1"
+                      Data="M3,1.5 H13 Q15,1.5 15,3.5 V12.5 Q15,14.5 13,14.5 H3 Q1,14.5 1,12.5 V3.5 Q1,1.5 3,1.5 Z M5,14 V6 Q5,5 6,5 H15"/>
+            </Button>
+            <Grid x:Name="TabStripHost" Grid.Column="1" SizeChanged="TabStripHost_SizeChanged">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ScrollViewer x:Name="TabScroll" Grid.Column="0" HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled" Focusable="False" HorizontalAlignment="Left">
+                    <StackPanel x:Name="ServerTabs" Orientation="Horizontal" Height="43" />
+                </ScrollViewer>
+                <Button x:Name="AddServerTabButton" Grid.Column="1" Style="{StaticResource AddServerButton}"
+                        Click="AddServerTab_Click" ToolTip="连接或打开服务器 (Ctrl+T)" AutomationProperties.Name="选择服务器">
+                    <Path Data="M8,3 V13 M3,8 H13" Style="{StaticResource IconGlyph}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.2"/>
+                </Button>
+            </Grid>
+            <StackPanel x:Name="TitleSystemButtons" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+                <Button Style="{StaticResource CaptionCommand}" Content="&#xE921;" Click="Minimize_Click"
+                        AutomationProperties.Name="最小化" ToolTip="最小化"/>
+                <Button x:Name="MaximizeButton" Click="Maximize_Click">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource CaptionCommand}">
+                            <Setter Property="Content" Value="&#xE922;"/>
+                            <Setter Property="ToolTip" Value="最大化"/>
+                            <Setter Property="AutomationProperties.Name" Value="最大化"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                                    <Setter Property="Content" Value="&#xE923;"/>
+                                    <Setter Property="ToolTip" Value="还原"/>
+                                    <Setter Property="AutomationProperties.Name" Value="还原"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Style="{StaticResource CaptionCommand}" Content="&#xE8BB;" Click="Close_Click"
+                        AutomationProperties.Name="关闭" ToolTip="关闭"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- 无标签时的连接引导。 -->
+        <Grid x:Name="EmptyGuide" Grid.Row="1" Background="{DynamicResource CanvasBrush}">
+            <Decorator x:Name="EmptyActionsSlot" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,10,0"/>
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,40">
+                <Image Source="{StaticResource FilesServerImage}" Width="44" Height="44" HorizontalAlignment="Center"/>
+                <TextBlock Text="选择服务器" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,4"/>
+                <TextBlock Text="点击标题栏的「＋」连接服务器，或按 Ctrl+T" FontSize="{StaticResource FilesCaptionSize}"
+                           Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center"/>
+                <Button x:Name="EmptyChooseButton" Content="选择服务器" Style="{StaticResource ChooserPrimaryButton}"
+                        MinWidth="112" Height="{StaticResource FilesCommandSize}" Margin="0,16,0,0"
+                        Click="AddServerTab_Click" AutomationProperties.Name="选择服务器开始浏览"/>
+            </StackPanel>
+        </Grid>
+
+        <Grid x:Name="PageHost" Grid.Row="1" />
+
+        <!-- 由主窗持有命名范围，初始化时放入当前活动浏览器对应区域。 -->
+        <StackPanel x:Name="WindowActions" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel x:Name="ReportActions" Orientation="Horizontal">
+                <Button Tag="标注报表" Click="AnnotationReport_Click"
+                        Style="{StaticResource WindowActionButton}"
+                        AutomationProperties.Name="标注报表"
+                        ToolTip="标注报表">
+                    <Image Source="{StaticResource FilesChartImage}" Width="16" Height="16"/>
+                </Button>
+                <Button Tag="图片导出" Click="NgImageExport_Click"
+                        Style="{StaticResource WindowActionButton}"
+                        AutomationProperties.Name="导出 NG 图片"
+                        ToolTip="导出 NG 图片">
+                    <Image Source="{StaticResource FilesPhotoImage}" Width="16" Height="16"/>
+                </Button>
+            </StackPanel>
+            <Border x:Name="UtilityActions" BorderBrush="{DynamicResource LineBrush}">
+                <!-- 弹层打开时，第二次点击交给 Popup 的外部点击收起逻辑，避免松开鼠标后又触发打开。 -->
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOpen, ElementName=SettingsPopup}" Value="True">
+                                <Setter Property="IsHitTestVisible" Value="False"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Button x:Name="SettingsButton" Tag="设置" Click="Settings_Click"
+                        AutomationProperties.Name="设置" ToolTip="设置" Style="{StaticResource WindowActionButton}">
+                    <Path Style="{StaticResource IconGlyph}" StrokeThickness="1.15"
+                          Data="M6.5,1 H9.5 L10,3 11.3,3.8 13.3,3.3 14.8,6 13.2,7.3 V8.7 L14.8,10 13.3,12.7 11.3,12.2 10,13 9.5,15 H6.5 L6,13 4.7,12.2 2.7,12.7 1.2,10 2.8,8.7 V7.3 L1.2,6 2.7,3.3 4.7,3.8 6,3 Z M10.4,8 A2.4,2.4 0 1 1 5.6,8 A2.4,2.4 0 1 1 10.4,8"/>
+                </Button>
+            </Border>
+        </StackPanel>
+
+        <Border x:Name="StatusSurface"
                 Height="32"
-                Padding="16,0"
+                Padding="10,0"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource HairlineBrush}"
                 BorderThickness="0,1,0,0"
@@ -149,13 +300,13 @@
                 <TextBlock Grid.Column="1"
                            x:Name="StatusText"
                            VerticalAlignment="Center"
-                           FontSize="11"
+                           FontSize="{StaticResource FilesCaptionSize}"
                            Foreground="{DynamicResource InkBrush}"
                            Text="就绪"
                            TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="SelectionText" Grid.Column="2"
                            Margin="12,0,0,0" VerticalAlignment="Center"
-                           FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+                           FontSize="{StaticResource FilesCaptionSize}" Foreground="{DynamicResource MutedBrush}" />
                 <StackPanel Grid.Column="3"
                             x:Name="BrowserProgressPanel"
                             Orientation="Horizontal"
@@ -165,7 +316,7 @@
                                MaxWidth="240"
                                Margin="12,0,8,0"
                                VerticalAlignment="Center"
-                               FontSize="11"
+                               FontSize="{StaticResource FilesCaptionSize}"
                                Foreground="{DynamicResource MutedBrush}"
                                TextTrimming="CharacterEllipsis" />
                     <ProgressBar x:Name="BrowserProgress"
@@ -177,6 +328,84 @@
             </Grid>
         </Border>
 
-        <local:RemoteBrowser x:Name="Browser" />
-    </DockPanel>
+        <Popup x:Name="SettingsPopup" PlacementTarget="{Binding ElementName=SettingsButton}"
+               StaysOpen="False" AllowsTransparency="True" Opened="Settings_Opened">
+            <Border Style="{StaticResource PopupSurface}" Width="198" Padding="4"
+                    PreviewKeyDown="Settings_KeyDown" KeyboardNavigation.TabNavigation="Cycle"
+                    KeyboardNavigation.DirectionalNavigation="Cycle">
+                <StackPanel>
+                    <Button x:Name="ThemeButton" Click="Theme_Click" Style="{StaticResource FilesSidebarAction}">
+                        <Path x:Name="ThemeIcon" Data="{StaticResource IconMoonGeometry}" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
+                    </Button>
+                    <Button x:Name="LogsButton" Tag="查看日志" Click="Logs_Click" AutomationProperties.Name="查看日志"
+                            Style="{StaticResource FilesSidebarAction}">
+                        <Path Data="{StaticResource IconLogsGeometry}" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
+                    </Button>
+                    <Border Height="1" Background="{DynamicResource LineBrush}" Margin="8,4"/>
+                    <Button x:Name="PublishButton" Tag="发布更新" Visibility="Collapsed"
+                            AutomationProperties.Name="发布更新" Style="{StaticResource FilesSidebarAction}">
+                        <Path Data="{StaticResource PublishUpdateGeometry}" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
+                    </Button>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="CheckUpdatesButton" Tag="检查更新" Click="CheckUpdates_Click"
+                                AutomationProperties.Name="检查更新" Style="{StaticResource FilesSidebarAction}">
+                            <Path Data="M14,2 V7 H9 M14,7 A6,6 0 1 0 13.2,11" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
+                        </Button>
+                        <Button x:Name="UpdateBadge" Grid.Column="1"
+                                Margin="0,0,2,0"
+                                Height="{StaticResource FilesCommandSize}"
+                                Click="UpdateBadge_Click"
+                                Style="{StaticResource WindowActionButton}" Foreground="{DynamicResource AccentBrush}"
+                                AutomationProperties.Name="下载并安装更新"
+                                ToolTip="发现新版本，点击更新"
+                                Visibility="Collapsed">
+                            <Path Data="{StaticResource IconDownloadGeometry}" Style="{StaticResource IconGlyph}" />
+                        </Button>
+                    </Grid>
+                    <Button x:Name="ClassicButton" Tag="切换到经典版" Click="Classic_Click"
+                            AutomationProperties.Name="切换到经典版 2.3.0" ToolTip="切换到经典版 2.3.0，仅影响本机"
+                            Style="{StaticResource FilesSidebarAction}">
+                        <Path Data="M2,3 V7 H6 M2.5,7 A5.8,5.8 0 1 1 3,11 M8,5 V8 L10.5,9.5" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
+                    </Button>
+                    <Button Tag="关于软件" Click="About_Click" AutomationProperties.Name="关于软件" Style="{StaticResource FilesSidebarAction}">
+                        <Path Data="M14.5,8 A6.5,6.5 0 1 1 1.5,8 A6.5,6.5 0 1 1 14.5,8 M8,7 V11 M8,4.5 V4.8" Style="{StaticResource IconGlyph}" StrokeThickness="1.15"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- 服务器选择弹层：下沿锚定到加号按钮，贴边自动避让。 -->
+        <Popup x:Name="ServerChooserPopup" Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
+               Focusable="False">
+            <Border x:Name="ServerChooserSurface" Width="320" Padding="12"
+                    Style="{StaticResource PopupSurface}">
+                <StackPanel>
+                    <TextBlock Text="选择服务器" FontSize="14" FontWeight="SemiBold" Margin="2,0,0,8"/>
+                    <ListBox x:Name="ServerChooserList" MaxHeight="240" BorderThickness="0" Background="Transparent"
+                             ItemContainerStyle="{StaticResource ServerChooserItemStyle}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="ServerChooserList_SelectionChanged"
+                             PreviewKeyDown="ServerChooserList_PreviewKeyDown"
+                             AutomationProperties.Name="服务器列表"/>
+                    <TextBlock Text="地址和端口" FontSize="{StaticResource FilesCaptionSize}" Margin="2,10,0,4"
+                               Foreground="{DynamicResource MutedBrush}"/>
+                    <TextBox x:Name="EndpointBox" Height="{StaticResource FilesCommandSize}" MinHeight="{StaticResource FilesCommandSize}"
+                             FontSize="{StaticResource FilesBodySize}" Padding="10,0" VerticalContentAlignment="Center"
+                             Style="{StaticResource ToolbarTextInput}"
+                             AutomationProperties.Name="服务端地址和端口"
+                             ToolTip="输入地址和端口，例如 10.100.40.181:9501"
+                             PreviewKeyDown="EndpointBox_PreviewKeyDown" />
+                    <TextBlock x:Name="ConnectionErrorText" Margin="2,6,0,0" Foreground="{DynamicResource DangerBrush}"
+                               FontSize="{StaticResource FilesCaptionSize}" TextWrapping="Wrap"
+                               Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"/>
+                    <Button x:Name="ConnectButton" Margin="0,12,0,0" Click="Connect_Click"
+                            Content="连接并打开" AutomationProperties.Name="连接并打开" Style="{StaticResource ChooserPrimaryButton}" />
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
 </Window>

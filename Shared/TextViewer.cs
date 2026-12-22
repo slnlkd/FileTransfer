@@ -38,6 +38,7 @@ public sealed class TextViewer : Window
     private readonly Canvas highlightLayer;
     private readonly RemoteFileClient client;
     private readonly string path;
+    private readonly string serverLabel;
     private string? version;
     private readonly string? encoding;
     private bool dirty;
@@ -68,7 +69,8 @@ public sealed class TextViewer : Window
     {
         ThemeLoader.Apply(this);
         this.client = client; this.path = path; version = response.Version; encoding = response.EncodingName;
-        Title = "文本 · " + path;
+        serverLabel = RemoteEndpointLabel.Format(client.Host, client.Port);
+        Title = "文本 · " + path + " · " + serverLabel;
         Width = 1000; Height = 720; MinWidth = 700; MinHeight = 480;
         Background = ThemeBrush("CanvasBrush", Color.FromRgb(0xF3, 0xF3, 0xF3));
         Foreground = ThemeBrush("InkBrush", Color.FromRgb(0x1F, 0x1F, 0x1F));
@@ -277,7 +279,7 @@ public sealed class TextViewer : Window
         Editor.TextChanged += (_, _) =>
         {
             dirty = true;
-            Title = "* 文本 · " + path;
+            Title = "* 文本 · " + path + " · " + serverLabel;
             status.Text = "有未保存修改";
             status.Foreground = ThemeBrush("WarningBrush", Color.FromRgb(0x8A, 0x5A, 0x00));
             RebuildLineStarts();
@@ -564,7 +566,7 @@ public sealed class TextViewer : Window
             var response = await client.CallAsync(new("save", path, Editor.Text, version, encoding));
             version = response.Version;
             dirty = false;
-            Title = "文本 · " + path;
+            Title = "文本 · " + path + " · " + serverLabel;
             status.Text = "已保存到服务端：" + DateTime.Now.ToString("HH:mm:ss");
             status.Foreground = ThemeBrush("SuccessBrush", Color.FromRgb(0x1A, 0x7F, 0x37));
         }

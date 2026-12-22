@@ -16,6 +16,13 @@ namespace Transfer.Desktop;
 /// </summary>
 public static class ThemeManager
 {
+    // 只有显式启用的窗口继承 Files 样式。共享浏览器还会被服务端单独加载。
+    public static readonly DependencyProperty FilesStyleProperty = DependencyProperty.RegisterAttached(
+        "FilesStyle", typeof(bool), typeof(ThemeManager),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+    public static bool GetFilesStyle(DependencyObject target) => (bool)target.GetValue(FilesStyleProperty);
+    public static void SetFilesStyle(DependencyObject target, bool value) => target.SetValue(FilesStyleProperty, value);
+
     public static readonly DependencyProperty MatchCaptionToCanvasProperty = DependencyProperty.RegisterAttached(
         "MatchCaptionToCanvas", typeof(bool), typeof(ThemeManager), new PropertyMetadata(false));
 
@@ -23,6 +30,71 @@ public static class ThemeManager
     public static void SetMatchCaptionToCanvas(Window window, bool value) => window.SetValue(MatchCaptionToCanvasProperty, value);
 
     private sealed record ThemeSettings(bool Dark);
+    // 颜色仍由全局 Tokens 切换。局部别名随窗口生命周期更新，避免其他窗口换肤。
+    internal static void ApplyFiles(Window window, bool standalone = false)
+    {
+        var palette = new ResourceDictionary();
+        window.Resources.MergedDictionaries.Add(palette);
+        SetFilesStyle(window, true);
+        if (standalone)
+        {
+            SetMatchCaptionToCanvas(window, true);
+            window.UseLayoutRounding = true;
+            window.SnapsToDevicePixels = true;
+            window.SetResourceReference(Window.FontFamilyProperty, "UiFontFamily");
+            window.SetResourceReference(Window.FontSizeProperty, "FilesBodySize");
+            window.SetResourceReference(Window.ForegroundProperty, "InkBrush");
+            window.SetResourceReference(Window.BackgroundProperty, "CanvasBrush");
+            palette["ToolbarControlHeight"] = window.FindResource("FilesCommandSize");
+            palette["PanelCornerRadius"] = new CornerRadius(8);
+        }
+        void Refresh()
+        {
+            foreach (var name in new[] { "TabStripBrush", "TabHoverBrush", "CanvasBrush", "PaneBrush", "SurfaceBrush", "InkBrush",
+                         "MutedBrush", "LineBrush", "RowHoverBrush", "SelectionBrush", "AccentBrush",
+                         "AccentTextBrush", "AccentHoverBrush", "AccentSoftBrush", "SuccessBrush",
+                         "HoverOverlayBrush", "PressedOverlayBrush" })
+                palette[name] = window.FindResource("Files." + name);
+            palette["HeaderBrush"] = palette["PaneBrush"];
+            palette["TableHeaderBrush"] = palette["SurfaceBrush"];
+            palette["HairlineBrush"] = palette["LineBrush"];
+            palette["SelectionBorderBrush"] = palette["LineBrush"];
+            palette["FocusBrush"] = palette["AccentBrush"];
+            if (!SystemParameters.HighContrast) return;
+            foreach (var key in new[] { "TabStripBrush", "TabHoverBrush", "CanvasBrush", "PaneBrush", "SurfaceBrush", "HeaderBrush",
+                         "TableHeaderBrush", "RowHoverBrush", "SelectionBrush", "AccentSoftBrush" })
+                palette[key] = SystemColors.WindowBrush;
+            foreach (var key in new[] { "InkBrush", "MutedBrush", "LineBrush", "HairlineBrush", "FocusBrush",
+                         "SelectionBorderBrush", "AccentBrush", "AccentHoverBrush", "SuccessBrush" })
+                palette[key] = SystemColors.WindowTextBrush;
+            palette["AccentTextBrush"] = SystemColors.WindowBrush;
+            palette["HoverOverlayBrush"] = Brushes.Transparent;
+            palette["PressedOverlayBrush"] = Brushes.Transparent;
+        }
+        void ContrastChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(SystemParameters.HighContrast)) Refresh();
+        }
+        bool subscribed = false;
+        void Subscribe()
+        {
+            if (subscribed) return;
+            subscribed = true;
+            ThemeManager.Changed += Refresh;
+            SystemParameters.StaticPropertyChanged += ContrastChanged;
+        }
+        void Unsubscribe()
+        {
+            if (!subscribed) return;
+            subscribed = false;
+            ThemeManager.Changed -= Refresh;
+            SystemParameters.StaticPropertyChanged -= ContrastChanged;
+        }
+        Refresh();
+        window.Loaded += (_, _) => { Refresh(); Subscribe(); };
+        window.Unloaded += (_, _) => Unsubscribe();
+    }
+
     private static bool initialized;
     private static readonly bool AnimationsEnabled =
         Environment.GetEnvironmentVariable("FILETRANSFER_DISABLE_THEME_ANIMATION") != "1";
@@ -72,8 +144,8 @@ public static class ThemeManager
         }
         IsDark = dark;
         if (persist) Save(dark);
-        foreach (Window window in app.Windows) ApplyTitleBar(window, dark);
         Changed?.Invoke();
+        foreach (Window window in app.Windows) ApplyTitleBar(window, dark);
     }
 
     private static void AnimateTokens(ResourceDictionary tokens, Uri targetUri)

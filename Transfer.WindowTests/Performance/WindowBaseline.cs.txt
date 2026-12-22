@@ -12,11 +12,13 @@ namespace RemoteFiles.Client;
 static class Probe
 {
     static string dir = Environment.GetEnvironmentVariable("PROBE_DIR")!;
+    static bool FirstPageOnly => Environment.GetEnvironmentVariable("PROBE_FIRST_PAGE") == "1";
     static string Log => Path.Combine(dir, Environment.GetEnvironmentVariable("ROUND") + ".csv");
     static Process proc = Process.GetCurrentProcess();
     static string PathAt(int i) => $"A601/20261205/{180 + i}_3";
     public static void Place(Window w)
     {
+        if (w is MainWindow) { w.Width = 1280; w.Height = 800; }
         w.ShowActivated = false; w.ShowInTaskbar = false;
         w.WindowStartupLocation = WindowStartupLocation.Manual;
         w.Left = SystemParameters.VirtualScreenLeft - 10000; w.Top = 0;
@@ -29,16 +31,25 @@ static class Probe
         var encoder = new JpegBitmapEncoder { QualityLevel = 75 };
         encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(512, 384, 96, 96, PixelFormats.Bgr24, null, pixels, 512 * 3)));
         using var stream = new MemoryStream(); encoder.Save(stream); var jpeg = stream.ToArray();
-        for (int i = 0; i < 2000; i++) File.WriteAllBytes(Path.Combine(Folder("large"), $"{i:D4}.txt"), []);
-        for (int i = 0; i < 500; i++) File.WriteAllBytes(Path.Combine(Folder("images"), $"{i:D4}.jpg"), jpeg);
-        for (int i = 0; i <= 10; i++) for (int j = 0; j < 5; j++) File.WriteAllBytes(Path.Combine(Folder(PathAt(i)), j + ".jpg"), jpeg);
         string db = Path.Combine(dir, "rows.json");
-        var day = DateTime.Today.AddDays(-1);
-        File.WriteAllText(db, JsonSerializer.Serialize(new
+        if (FirstPageOnly)
         {
-            dictionary = new RemoteDictionary([new("a", "测试归类")], [new("b", "测试方案")]),
-            annotations = Enumerable.Range(1, 5000).Select(i => new RemoteAnnotation($"A602/{day:yyyyMMdd}/{i}", "A602", "616", day, i.ToString(), "测试归类", "测试方案", "备注", "测试", day.AddSeconds(i), "0.jpg"))
-        }));
+            for (int i = 0; i < 16; i++)
+                for (int j = 1; j <= 18; j++)
+                    File.WriteAllBytes(Path.Combine(Folder($"616/01/NG/20261215/{181+i/8}_{1+i%8}"), $"{j:D2}.jpg"), jpeg);
+        }
+        else
+        {
+            for (int i = 0; i < 2000; i++) File.WriteAllBytes(Path.Combine(Folder("large"), $"{i:D4}.txt"), []);
+            for (int i = 0; i < 500; i++) File.WriteAllBytes(Path.Combine(Folder("images"), $"{i:D4}.jpg"), jpeg);
+            for (int i = 0; i <= 10; i++) for (int j = 0; j < 5; j++) File.WriteAllBytes(Path.Combine(Folder(PathAt(i)), j + ".jpg"), jpeg);
+            var day = DateTime.Today.AddDays(-1);
+            File.WriteAllText(db, JsonSerializer.Serialize(new
+            {
+                dictionary = new RemoteDictionary([new("a", "测试归类")], [new("b", "测试方案")]),
+                annotations = Enumerable.Range(1, 5000).Select(i => new RemoteAnnotation($"A602/{day:yyyyMMdd}/{i}", "A602", "616", day, i.ToString(), "测试归类", "测试方案", "备注", "测试", day.AddSeconds(i), "0.jpg"))
+            }));
+        }
         var service = new RemoteFileService(root, new JsonAnnotationRepository(db));
         service.Start(0);
         File.WriteAllText(Path.Combine(dir, "port"), service.Port.ToString());
@@ -103,14 +114,28 @@ static class Probe
             await Idle();
             File.WriteAllText(Log, "stage,ms,private,ws,managed,g0,g1,g2,cpu,hits,loads,requests,bytes\n");
             Mark("startup", (long)(DateTime.Now - proc.StartTime).TotalMilliseconds);
-            await Task.Delay(30000); Mark("idle");
+            if (!FirstPageOnly) await Task.Delay(30000);
+            Mark("idle");
             var client = new RemoteFileClient("127.0.0.1", int.Parse(File.ReadAllText(Path.Combine(dir, "port"))));
-            await main.Browser.ConnectAsync(client); await Idle();
+            main.EndpointBox.Text = "127.0.0.1:" + File.ReadAllText(Path.Combine(dir, "port"));
+            main.ConnectButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            await Wait(() => main.FindName("Browser") is RemoteBrowser { IsEnabled: true, ProbeCount: > 0 });
+            var browser = (RemoteBrowser)main.FindName("Browser");
+            await Idle();
+            if (FirstPageOnly)
+            {
+                var timer = Stopwatch.StartNew();
+                await browser.NavigateAsync("616/01/NG/20261215");
+                await Idle();
+                Mark("page" + browser.ProbeCount, timer.ElapsedMilliseconds);
+                Application.Current.Shutdown();
+                return;
+            }
             var sw = Stopwatch.StartNew();
-            await main.Browser.NavigateAsync("large"); await Idle(); Mark("page" + main.Browser.ProbeCount, sw.ElapsedMilliseconds);
-            if (main.Browser.ProbeCount != 500) throw new Exception("page1");
-            sw.Restart(); await main.Browser.ProbeMore(); await Idle(); Mark("page" + main.Browser.ProbeCount, sw.ElapsedMilliseconds);
-            if (main.Browser.ProbeCount != 1000) throw new Exception("page2");
+            await browser.NavigateAsync("large"); await Idle(); Mark("page" + browser.ProbeCount, sw.ElapsedMilliseconds);
+            if (browser.ProbeCount != 500) throw new Exception("page1");
+            sw.Restart(); await browser.ProbeMore(); await Idle(); Mark("page" + browser.ProbeCount, sw.ElapsedMilliseconds);
+            if (browser.ProbeCount != 1000) throw new Exception("page2");
             sw.Restart(); var report = new AnnotationReportWindow(client); Place(report); report.Show();
             var model = (AnnotationReportViewModel)report.DataContext;
             await Wait(() => !model.IsLoading && model.TotalCount == 5000); await Idle();

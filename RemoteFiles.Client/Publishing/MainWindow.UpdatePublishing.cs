@@ -1,9 +1,6 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Automation;
-using System.Windows.Media;
 using Serilog;
 using Transfer.Core.Remote;
 
@@ -30,26 +27,17 @@ public partial class MainWindow
             return;
         }
         if (settings is not { Enabled: true }) return;
-        var glyph = new System.Windows.Shapes.Path
+        PublishButton.Visibility = Visibility.Visible;
+        PublishButton.Click += (_, _) =>
         {
-            Data = (Geometry)FindResource("PublishUpdateGeometry"),
-            Style = (Style)FindResource("IconGlyph")
+            SettingsPopup.IsOpen = false;
+            PublishUpdate(path, repository);
         };
-        var button = new Button
-        {
-            Content = glyph,
-            Margin = new Thickness(0, 0, 2, 0),
-            ToolTip = "发布更新",
-            Style = (Style)FindResource("WindowActionButton")
-        };
-        AutomationProperties.SetName(button, "发布更新");
-        button.Click += (_, _) => PublishUpdate(path, repository);
-        WindowActions.Children.Insert(0, button);
     }
 
     private async void PublishUpdate(string settingsPath, string repository)
     {
-        if (connecting || Browser.IsBusy || openingRelease) return;
+        if (activeTab?.Browser is { IsBusy: true } || openingRelease) return;
         LocalPublishingSettings settings;
         try
         {
@@ -61,7 +49,7 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            SetStatus(ex.Message, ThemeBrush("DangerBrush"));
+            SetStatus(ex.Message, "DangerBrush");
             return;
         }
         openingRelease = true;
@@ -72,7 +60,7 @@ public partial class MainWindow
             try { artifact = await LocalReleaseSession.LoadAsync(root); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                SetStatus(ex.Message, ThemeBrush("DangerBrush"));
+                SetStatus(ex.Message, "DangerBrush");
                 return;
             }
             if (artifact is null)

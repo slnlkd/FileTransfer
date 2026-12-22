@@ -56,6 +56,11 @@ internal static class NgImageExportWindowChecks
             var initial = await Receive();
             await Finish(initial, 3);
             await Wait(() => Total() == "3" && !Part<Button>("CancelButton").IsVisible);
+            window.UpdateLayout();
+            foreach (var name in new[] { "StartDate", "EndDate", "EquipmentType", "EquipmentNo", "RecipeNo", "ResetButton" })
+                if (Math.Abs(Part<Control>(name).ActualHeight - 32) > 0.75)
+                    throw new Exception($"导出筛选控件高度不一致 {name} {Part<Control>(name).ActualHeight}");
+            ServerTabsChecks.CaptureStandalone(window, "export.png");
             var excludeRecipe = window.FindName("ExcludeRecipeButton") as CheckBox
                 ?? throw new Exception("RecipeNo 必须提供反向筛选图标开关");
             if (excludeRecipe.IsEnabled || excludeRecipe.IsChecked == true)

@@ -26,7 +26,7 @@ internal sealed class NewReleaseVersionWindow : Window
         SetResourceReference(ForegroundProperty, "InkBrush");
         SetResourceReference(FontFamilyProperty, "UiFontFamily");
         FontSize = 12;
-        var panel = new StackPanel { Margin = new Thickness(12) };
+        var panel = new StackPanel { Margin = new Thickness(16) };
         var input = new TextBox { Text = suggested, Style = (Style)FindResource("ToolbarTextInput") };
         panel.Children.Add(new Label { Content = "新版本号", Target = input, Padding = new Thickness(0, 0, 0, 5) });
         panel.Children.Add(input);
@@ -34,7 +34,7 @@ internal sealed class NewReleaseVersionWindow : Window
         error.SetResourceReference(ForegroundProperty, "MutedBrush");
         panel.Children.Add(error);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var cancel = new Button { Content = "取消", IsCancel = true, Style = (Style)FindResource("FormButton"), Margin = new Thickness(0, 0, 6, 0) };
+        var cancel = new Button { Content = "取消", IsCancel = true, Style = (Style)FindResource("FormButton"), Margin = new Thickness(0, 0, 8, 0) };
         var create = new Button { Content = "创建", IsDefault = true, Style = (Style)FindResource("FormPrimaryButton") };
         create.Click += (_, _) =>
         {

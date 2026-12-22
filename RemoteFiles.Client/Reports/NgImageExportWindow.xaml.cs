@@ -38,6 +38,7 @@ public partial class NgImageExportWindow : Window
         this.model = model;
         this.connectionToken = connectionToken;
         InitializeComponent();
+        RemoteFiles.Desktop.ThemeLoader.ApplyClientPalette(this);
         queryTimer.Tick += QueryTimer_Tick;
         StartDate.SelectedDate = EndDate.SelectedDate = DateTime.Today.AddDays(-1);
         initialized = true;

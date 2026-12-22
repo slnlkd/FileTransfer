@@ -70,6 +70,8 @@ public sealed class ImageThumbnailService : IDisposable
             await slots.WaitAsync(token);
             try
             {
+                // 等待取消和槽位释放可能同时完成，拿到槽位后仍需确认窗口存活。
+                token.ThrowIfCancellationRequested();
                 if (TryGetCached(path, out var existing))
                     return existing;
                 byte[] bytes = await readImage(path, token);

@@ -28,11 +28,11 @@ internal sealed class UpdateConfirmationWindow : Window
         FontSize = 12;
         NameScope.SetNameScope(this, new NameScope());
 
-        var layout = new Grid { Margin = new Thickness(14) };
+        var layout = new Grid { Margin = new Thickness(16) };
         foreach (var height in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
             layout.RowDefinitions.Add(new RowDefinition { Height = height });
         var summary = new StackPanel();
-        summary.Children.Add(new TextBlock { Text = $"发现新版本 v{info.Version}", FontWeight = FontWeights.SemiBold });
+        summary.Children.Add(new TextBlock { Text = $"发现新版本 v{info.Version}", FontSize = 16, FontWeight = FontWeights.SemiBold });
         var version = new TextBlock { Text = $"当前版本 v{current.ToString(3)}", Margin = new Thickness(0, 4, 0, 0) };
         version.SetResourceReference(ForegroundProperty, "MutedBrush");
         summary.Children.Add(version);
@@ -52,7 +52,7 @@ internal sealed class UpdateConfirmationWindow : Window
         Grid.SetRow(hint, 3); layout.Children.Add(hint);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         var cancel = Button("取消", "FormButton");
-        cancel.IsCancel = true; cancel.Margin = new Thickness(0, 0, 6, 0);
+        cancel.IsCancel = true; cancel.Margin = new Thickness(0, 0, 8, 0);
         actions.Children.Add(cancel);
         var accept = Button("立即更新", "FormPrimaryButton");
         accept.Name = "ConfirmUpdate"; accept.IsDefault = true;

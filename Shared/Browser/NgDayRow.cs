@@ -7,8 +7,8 @@ public sealed class NgDayRow(RemoteNgDay day, RemoteNgBatch[] visibleBatches, bo
 {
     public event PropertyChangedEventHandler? PropertyChanged;
     public DateTime Date => day.Date;
-    private int Total => day.Batches.Length;
-    private int Annotated => day.Batches.Count(batch => batch.Annotated);
+    public int Total => day.Batches.Length;
+    public int Annotated => day.Batches.Count(batch => batch.Annotated);
     public bool IsComplete => Annotated == Total;
     public bool CanStartContinuous => !IsComplete;
     public string Progress => $"{Annotated}/{Total}";
@@ -33,7 +33,7 @@ public sealed class NgDayRow(RemoteNgDay day, RemoteNgBatch[] visibleBatches, bo
         }
         while (VisibleBatches.Count > visible.Length) VisibleBatches.RemoveAt(VisibleBatches.Count - 1);
         if (countsChanged)
-            foreach (string property in new[] { nameof(IsComplete), nameof(CanStartContinuous), nameof(Progress), nameof(ProgressDetails) })
+            foreach (string property in new[] { nameof(Total), nameof(Annotated), nameof(IsComplete), nameof(CanStartContinuous), nameof(Progress), nameof(ProgressDetails) })
                 PropertyChanged?.Invoke(this, new(property));
     }
 }

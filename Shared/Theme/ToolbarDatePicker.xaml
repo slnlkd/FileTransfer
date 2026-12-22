@@ -1,6 +1,142 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:local="clr-namespace:RemoteFiles.Desktop">
+                    xmlns:local="clr-namespace:RemoteFiles.Desktop"
+                    xmlns:theme="clr-namespace:Transfer.Desktop">
+    <!-- 保留 CalendarItem 的标准部件，键盘、换月和日期选择仍由 WPF 处理。 -->
+    <Style x:Key="FilesCalendarCell" TargetType="Button" BasedOn="{StaticResource ToolbarButton}">
+        <Setter Property="Padding" Value="2"/>
+        <Setter Property="Margin" Value="1"/>
+        <Setter Property="MinWidth" Value="32"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FilesFocus}"/>
+    </Style>
+    <Style x:Key="FilesCalendar" TargetType="Calendar">
+        <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+        <Setter Property="CalendarDayButtonStyle">
+            <Setter.Value>
+                <Style TargetType="CalendarDayButton" BasedOn="{StaticResource FilesCalendarCell}">
+                    <Style.Triggers>
+                        <Trigger Property="IsInactive" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsToday" Value="True">
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsBlackedOut" Value="True">
+                            <Setter Property="Opacity" Value="0.4"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="CalendarButtonStyle">
+            <Setter.Value>
+                <Style TargetType="CalendarButton" BasedOn="{StaticResource FilesCalendarCell}">
+                    <Setter Property="MinWidth" Value="56"/>
+                    <Style.Triggers>
+                        <Trigger Property="HasSelectedDays" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="CalendarItemStyle">
+            <Setter.Value>
+                <Style TargetType="CalendarItem">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="CalendarItem">
+                                <ControlTemplate.Resources>
+                                    <DataTemplate x:Key="{x:Static CalendarItem.DayTitleTemplateResourceKey}">
+                                        <TextBlock Text="{Binding}" HorizontalAlignment="Center"
+                                                   Foreground="{DynamicResource MutedBrush}" Margin="0,6"/>
+                                    </DataTemplate>
+                                </ControlTemplate.Resources>
+                                <Grid>
+                                    <Border x:Name="CalendarChrome" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                                            BorderThickness="1" CornerRadius="8" Padding="8">
+                                        <DockPanel x:Name="PART_Root">
+                                            <Grid DockPanel.Dock="Top" Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="PART_PreviousButton" Content="‹" AutomationProperties.Name="上一页"
+                                                        Style="{StaticResource FilesCalendarCell}"/>
+                                                <Button x:Name="PART_HeaderButton" Grid.Column="1" Margin="4,1"
+                                                        HorizontalAlignment="Center" FontWeight="SemiBold"
+                                                        Style="{StaticResource FilesCalendarCell}"/>
+                                                <Button x:Name="PART_NextButton" Grid.Column="2" Content="›" AutomationProperties.Name="下一页"
+                                                        Style="{StaticResource FilesCalendarCell}"/>
+                                            </Grid>
+                                            <Grid>
+                                                <Grid x:Name="PART_MonthView">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                                                        <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                                                        <RowDefinition/><RowDefinition/><RowDefinition/>
+                                                    </Grid.RowDefinitions>
+                                                </Grid>
+                                                <Grid x:Name="PART_YearView" Visibility="Hidden">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition/><RowDefinition/><RowDefinition/>
+                                                    </Grid.RowDefinitions>
+                                                </Grid>
+                                            </Grid>
+                                        </DockPanel>
+                                    </Border>
+                                    <Border x:Name="PART_DisabledVisual" Background="{DynamicResource SurfaceBrush}"
+                                            Opacity="0.55" CornerRadius="8" IsHitTestVisible="False" Visibility="Collapsed"/>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter TargetName="PART_DisabledVisual" Property="Visibility" Value="Visible"/>
+                                    </Trigger>
+                                    <DataTrigger Value="Year">
+                                        <DataTrigger.Binding>
+                                            <Binding Path="DisplayMode">
+                                                <Binding.RelativeSource>
+                                                    <RelativeSource Mode="FindAncestor" AncestorType="{x:Type Calendar}" />
+                                                </Binding.RelativeSource>
+                                            </Binding>
+                                        </DataTrigger.Binding>
+                                        <Setter TargetName="PART_MonthView" Property="Visibility" Value="Hidden"/>
+                                        <Setter TargetName="PART_YearView" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Value="Decade">
+                                        <DataTrigger.Binding>
+                                            <Binding Path="DisplayMode">
+                                                <Binding.RelativeSource>
+                                                    <RelativeSource Mode="FindAncestor" AncestorType="{x:Type Calendar}" />
+                                                </Binding.RelativeSource>
+                                            </Binding>
+                                        </DataTrigger.Binding>
+                                        <Setter TargetName="PART_MonthView" Property="Visibility" Value="Hidden"/>
+                                        <Setter TargetName="PART_YearView" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="ToolbarDatePicker" TargetType="DatePicker">
         <Setter Property="Height" Value="{DynamicResource ToolbarControlHeight}" />
         <Setter Property="SelectedDateFormat" Value="Short" />
@@ -20,7 +156,7 @@
                                     <Path Data="M3,4 H13 V13 H3 Z M3,7 H13 M6,3 V5 M10,3 V5"
                                           Style="{DynamicResource SmallIconGlyph}" />
                                 </Button>
-                                <TextBlock x:Name="DateDisplay"
+                                <TextBlock x:Name="DateDisplay" Foreground="{DynamicResource InkBrush}"
                                            Text="{Binding SelectedDate, RelativeSource={RelativeSource TemplatedParent}, StringFormat=yyyy-MM-dd}"
                                            VerticalAlignment="Center" Margin="6,0,21,0" IsHitTestVisible="False" />
                                 <DatePickerTextBox x:Name="PART_TextBox" Visibility="Collapsed" Margin="6,0,21,0"
@@ -55,5 +191,12 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="theme:ThemeManager.FilesStyle" Value="True">
+                <Setter Property="Height" Value="{StaticResource FilesCommandSize}"/>
+                <Setter Property="FontSize" Value="{StaticResource FilesCaptionSize}"/>
+                <Setter Property="CalendarStyle" Value="{StaticResource FilesCalendar}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 </ResourceDictionary>

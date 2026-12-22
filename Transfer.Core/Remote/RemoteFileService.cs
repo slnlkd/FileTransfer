@@ -94,7 +94,7 @@ public sealed class RemoteFileService : IAsyncDisposable
             {
                 var request = await Wire.ReadAsync<RemoteRequest>(stream, ct);
                 active = request;
-                if (request.Command is "compress" or "download" or "file" or "update-download") timeout.CancelAfter(TimeSpan.FromHours(24));
+                if (request.Command is "compress" or "download" or "file" or "update-download" or ClassicClientRelease.Command) timeout.CancelAfter(TimeSpan.FromHours(24));
                 using var requestContext = LogContext.PushProperty("RequestId", request.RequestId);
                 using var pathContext = LogContext.PushProperty("RemotePath", request.Path);
                 log = log.ForContext("RequestId", request.RequestId).ForContext("Command", request.Command).ForContext("RemotePath", request.Path);
@@ -118,17 +118,23 @@ public sealed class RemoteFileService : IAsyncDisposable
                         response = new(true, Version: update.Version, Text: update.Notes ?? "", Sha256: update.Sha256,
                             Length: updateFile.Length, Stage: update.File);
                         break;
+                    case ClassicClientRelease.Command:
                     case "update-download":
-                        var download = ReadUpdateManifest();
+                        bool classic = request.Command == ClassicClientRelease.Command;
+                        var download = classic
+                            ? new UpdateManifest(ClassicClientRelease.Version, ClassicClientRelease.FileName, ClassicClientRelease.Sha256, null)
+                            : ReadUpdateManifest();
                         string downloadPath = Path.Combine(UpdateDirectory, download.File);
                         if (!File.Exists(downloadPath)) throw new IOException("更新包不存在：" + download.File);
                         await using (var updateStream = new FileStream(downloadPath, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true))
                         {
+                            if (classic && !await ClassicClientRelease.VerifyAsync(updateStream, ct))
+                                throw new IOException("服务端经典版安装包与原始 2.3.0 不一致，请联系管理员。");
                             await Wire.WriteAsync(stream, new RemoteResponse(true, Length: updateStream.Length, Sha256: download.Sha256), ct);
                             sendingBinary = true;
                             await updateStream.CopyToAsync(stream, ct);
                         }
-                        Activity?.Invoke("update-download  " + download.File);
+                        Activity?.Invoke(request.Command + "  " + download.File);
                         log.Information("更新包发送完成；版本 {Version}，文件 {UpdateFile}", download.Version, download.File);
                         return;
                     case "list": response = await ListAsync(request, ct); break;

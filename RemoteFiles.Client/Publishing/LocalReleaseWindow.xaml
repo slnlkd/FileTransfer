@@ -44,12 +44,12 @@
    </ControlTemplate.Triggers>
   </ControlTemplate>
  </Window.Resources>
- <StackPanel Margin="12">
-  <TextBlock x:Name="ProgressTitle" Text="正在发布客户端更新" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,5"/>
-  <TextBlock x:Name="TargetText" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,7"/>
-  <TextBlock x:Name="StageText" Text="正在准备…" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"/>
+ <StackPanel Margin="16">
+  <TextBlock x:Name="ProgressTitle" Text="正在发布客户端更新" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,5"/>
+  <TextBlock x:Name="TargetText" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,7"/>
+  <TextBlock x:Name="StageText" Text="正在准备…" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
   <ProgressBar x:Name="ReleaseProgress" Height="6" Maximum="100" Template="{StaticResource ReleaseProgressTemplate}"/>
-  <TextBlock x:Name="ProgressValue" Text="0%" HorizontalAlignment="Right" FontSize="11" Margin="0,3,0,0"
+  <TextBlock x:Name="ProgressValue" Text="0%" HorizontalAlignment="Right" FontSize="12" Margin="0,3,0,0"
              Foreground="{DynamicResource MutedBrush}"/>
   <TextBox x:Name="LogPathBox" IsReadOnly="True" Visibility="Collapsed" BorderThickness="0"
    Background="Transparent" Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0" AutomationProperties.Name="本地发布日志路径"/>

@@ -33,6 +33,7 @@ internal static class PathBreadcrumbHelper
         Func<string, bool, Task> navigateAsync)
     {
         container.Children.Clear();
+        string formattedHost = host.Contains(':') ? $"[{host.Trim('[', ']')}]" : host;
         AddSegment(owner, container, rootName, "", directory.Length == 0, subtleBrush, navigateAsync);
         if (directory.Length > 0)
         {
@@ -44,7 +45,6 @@ internal static class PathBreadcrumbHelper
                 AddSegment(owner, container, parts[i], path, i == parts.Length - 1, subtleBrush, navigateAsync);
             }
         }
-        string formattedHost = host.Contains(':') ? $"[{host.Trim('[', ']')}]" : host;
         string fullPath = $"{formattedHost}:{port}/{rootName}" + (directory.Length == 0 ? "" : "/" + directory);
         container.ToolTip = fullPath;
         return fullPath;
@@ -80,6 +80,12 @@ internal static class PathBreadcrumbHelper
             FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal,
             ToolTip = path.Length == 0 ? "共享根目录" : path
         };
+        if (Transfer.Desktop.ThemeManager.GetFilesStyle(owner))
+        {
+            button.SetResourceReference(Control.FontSizeProperty, "FilesBodySize");
+            button.MinHeight = 30;
+            button.Padding = new Thickness(8, 0, 8, 0);
+        }
         if (current) button.SetResourceReference(Control.ForegroundProperty, "InkBrush");
         button.Click += async (_, _) => await navigateAsync(path, path.Length == 0);
         container.Children.Add(button);

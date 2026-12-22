@@ -10,6 +10,7 @@ namespace RemoteFiles.Client;
 public interface IClientUpdateService
 {
     Version CurrentVersion { get; }
+    Task RestoreClassicAsync(Window owner, RemoteFileClient? endpoint, CancellationToken ct = default);
     Task ApplyUpdateAsync(Window owner, RemoteFileClient endpoint, RemoteUpdateInfo info, CancellationToken ct = default);
 }
 
@@ -24,12 +25,63 @@ public sealed class ClientUpdateService : IClientUpdateService
             || latest.Major == current.Major && (latest.Minor > current.Minor
                 || latest.Minor == current.Minor && latestBuild > currentBuild);
     }
-    public async Task ApplyUpdateAsync(Window owner, RemoteFileClient endpoint, RemoteUpdateInfo info, CancellationToken ct = default)
+    public Task ApplyUpdateAsync(Window owner, RemoteFileClient endpoint, RemoteUpdateInfo info, CancellationToken ct = default)
+    {
+        if (!IsNewer(info.Version, CurrentVersion)) throw new IOException("请使用比当前版本更高的更新包。");
+        return InstallAsync(owner, endpoint, info, false, ct);
+    }
+
+    public Task RestoreClassicAsync(Window owner, RemoteFileClient? endpoint, CancellationToken ct = default)
+        => InstallAsync(owner, endpoint, ClassicClientRelease.Info, true, ct);
+
+    // 缓存放在安装目录的 Update 下，不随单次安装的临时目录清理。
+    internal static async Task PrepareClassicAsync(string target, string staging, RemoteFileClient? endpoint,
+        IProgress<double>? progress, CancellationToken ct)
+    {
+        string cache = Path.Combine(target, "Update", ClassicClientRelease.FileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+        if (!await ExtractVerifiedAsync())
+        {
+            if (endpoint is null)
+                throw new IOException("本机没有可用的经典版安装包，请先连接已部署经典版的服务器。");
+            string partial = cache + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                await endpoint.DownloadClassicAsync(partial, progress, ct);
+                ct.ThrowIfCancellationRequested();
+                File.Move(partial, cache, true);
+            }
+            finally { File.Delete(partial); }
+            if (!await ExtractVerifiedAsync()) throw new IOException("经典版安装包校验失败。");
+        }
+
+        async Task<bool> ExtractVerifiedAsync()
+        {
+            if (!File.Exists(cache)) return false;
+            await using var stream = new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
+            if (!await ClassicClientRelease.VerifyAsync(stream, ct)) return false;
+            ct.ThrowIfCancellationRequested();
+            await Task.Run(() =>
+            {
+                ZipFile.ExtractToDirectory(stream, staging);
+                string dll = Path.Combine(staging, "FileTransfer.Client.dll");
+                if (System.Reflection.AssemblyName.GetAssemblyName(dll).Version?.ToString(3) != ClassicClientRelease.Version
+                    || !File.Exists(Path.Combine(staging, "FileTransfer.Client.exe")))
+                    throw new IOException("经典版程序版本或文件不正确。");
+            }, ct);
+            return true;
+        }
+    }
+
+    private static async Task InstallAsync(Window owner, RemoteFileClient? endpoint, RemoteUpdateInfo info, bool classic, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         string versionTag = string.Concat(info.Version.Select(c => char.IsLetterOrDigit(c) || c == '.' ? c : '_'));
         string tempRoot = CreateUpdateTempRoot(versionTag);
         var progressWindow = new UpdateProgressWindow { Owner = owner };
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        ct = lifetime.Token;
+        progressWindow.Closed += (_, _) => lifetime.Cancel();
         progressWindow.Show();
         try
         {
@@ -38,12 +90,20 @@ public sealed class ClientUpdateService : IClientUpdateService
             {
                 if (!ct.IsCancellationRequested) progressWindow.Report($"正在下载 v{info.Version}… {value:F0}%", value);
             });
-            await endpoint.DownloadUpdateAsync(info, zip, progress, ct);
-            ct.ThrowIfCancellationRequested();
-            progressWindow.Report("正在解压更新包…", 100);
+            string target = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
             string staging = Path.Combine(tempRoot, "app");
-            Directory.CreateDirectory(staging);
-            ZipFile.ExtractToDirectory(zip, staging, true);
+            if (classic)
+            {
+                progressWindow.Report("正在校验并准备经典版 2.3.0…", 0);
+                await PrepareClassicAsync(target, staging, endpoint, progress, ct);
+            }
+            else
+            {
+                await endpoint!.DownloadUpdateAsync(info, zip, progress, ct);
+                ct.ThrowIfCancellationRequested();
+                progressWindow.Report("正在解压更新包…", 100);
+                await Task.Run(() => ZipFile.ExtractToDirectory(zip, staging), ct);
+            }
             ct.ThrowIfCancellationRequested();
             string exeName = Path.GetFileName(Process.GetCurrentProcess().MainModule?.FileName ?? "FileTransfer.Client.exe");
             if (!File.Exists(Path.Combine(staging, exeName)))
@@ -60,7 +120,6 @@ public sealed class ClientUpdateService : IClientUpdateService
                 }
             }
             progressWindow.Report("正在准备重启…", 100);
-            string target = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
             string script = Path.Combine(tempRoot, "apply-update.ps1");
             // PowerShell 5.1 只有带 BOM 才会按 UTF-8 读取脚本，否则日志中的中文会乱码。
             File.WriteAllText(script, UpdaterScript, new System.Text.UTF8Encoding(true));
@@ -68,13 +127,13 @@ public sealed class ClientUpdateService : IClientUpdateService
             foreach (string argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
                 "-ProcessId", Environment.ProcessId.ToString(), "-Staging", staging, "-Target", target, "-Exe", exeName, "-TempRoot", tempRoot })
                 start.ArgumentList.Add(argument);
-            Process.Start(start);
+            _ = Process.Start(start) ?? throw new IOException("无法启动更新程序。");
             progressWindow.Close();
             Application.Current.Shutdown();
         }
         catch
         {
-            progressWindow.Close();
+            if (progressWindow.IsVisible) progressWindow.Close();
             try { Directory.Delete(tempRoot, true); }
             catch (Exception ex) { Log.Debug(ex, "清理更新临时目录失败；路径 {UpdateTemp}", tempRoot); }
             throw;

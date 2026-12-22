@@ -24,6 +24,7 @@ public partial class RemoteBrowser : UserControl
 {
     private RemoteFileClient? client;
     private int connectionVersion;
+    private CancellationToken connectionToken;
     private readonly DirectoryNavigationState navigation = new();
     private string directory => navigation.Path;
     private string? fullDirectoryPath;
@@ -35,6 +36,7 @@ public partial class RemoteBrowser : UserControl
     private ImageViewer? annotationWindow => viewers.AnnotationWindow;
     private bool rebuilding;
     private bool suppressTreeSelected;
+    private UIElement? sharedFooter;
     // 逐级展开并选中时，Expanded 处理器不能再拉一次子项，否则会把刚选中的节点替换掉。
     private bool syncingTree;
     private System.Collections.ObjectModel.ObservableCollection<RemoteEntry> entries => navigation.Entries;
@@ -67,6 +69,248 @@ public partial class RemoteBrowser : UserControl
     public bool IsBusy => busy || dragInProgress;
     internal string CurrentDirectory => directory;
     public string? ProtocolWarning { get; private set; }
+    public static readonly DependencyProperty PageTitleProperty =
+        DependencyProperty.Register(nameof(PageTitle), typeof(string), typeof(RemoteBrowser), new PropertyMetadata("文件浏览"));
+    public string PageTitle { get => (string)GetValue(PageTitleProperty); private set => SetValue(PageTitleProperty, value); }
+    private GridLength sidebarWidth = new(222);
+
+    internal NgOverviewView Overview => NgOverviewPanel;
+
+    internal void EnableFilesLayout()
+    {
+        if (FilesNavigation.Visibility == Visibility.Visible) return;
+        NgOverviewPanel.EnableFilesPreview((batch, session) =>
+        {
+            if (session != connectionVersion || client is not { } endpoint) return null;
+            Func<CancellationToken, Task<RemoteAnnotation?>>? findAnnotation = null;
+            if (batch.Annotated)
+            {
+                findAnnotation = async ct =>
+                {
+                    var history = await endpoint.GetAnnotationHistoryAsync(batch.Path, ct);
+                    return history.Where(item => !string.IsNullOrEmpty(item.ImageName))
+                        .OrderByDescending(item => item.UpdatedAt ?? DateTime.MinValue)
+                        .FirstOrDefault()
+                        ?? history.OrderByDescending(item => item.UpdatedAt ?? DateTime.MinValue).FirstOrDefault();
+                };
+            }
+            return new NgBatchPreview(batch.Path, session, endpoint.ReadImageAsync, findAnnotation);
+        }, async (path, ct) =>
+        {
+            var endpoint = Endpoint;
+            return (await endpoint.CallAsync(new("list", path), ct)).Entries ?? [];
+        });
+        NgOverviewPanel.LayoutChanged += (_, _) => UpdateFilesChromePlacement();
+        NgOverviewPanel.IsVisibleChanged += (_, _) => UpdateFilesChromePlacement();
+        // 复用含现场筛选器的原控件，服务端仍使用原来的单行工具栏。
+        FilesNavigation.Visibility = Visibility.Visible;
+        if (ngFilterToggle is null) NgShortcut.Visibility = Visibility.Collapsed;
+        NavigationGrid.Children.Remove(FilterHost);
+        NavigationGrid.Children.Remove(AnnotationCommands);
+        FileCommands.Children.Insert(0, FilterHost);
+        // Files 从侧栏进入标注，普通文件列表不挂载旧版筛选及进度控件。
+        CommandBar.Visibility = Visibility.Visible;
+        NavigationSurface.SetResourceReference(BackgroundProperty, "CanvasBrush");
+        NavigationSurface.BorderThickness = new Thickness(0);
+        NavigationSurface.Padding = new Thickness(5, 7, 2, 7);
+        HistoryBack.Visibility = HistoryForward.Visibility = Visibility.Visible;
+        UpButton.Width = RefreshButton.Width = 40;
+        PathBar.MinHeight = 34;
+        PathBar.CornerRadius = new CornerRadius(17);
+        PathIcon.Visibility = Visibility.Collapsed;
+        FilesPathIcon.Visibility = Visibility.Visible;
+        Workspace.Background = Brushes.Transparent;
+        Workspace.Margin = new Thickness(10, 0, 10, 9);
+        SidebarColumn.MinWidth = 192;
+        SidebarColumn.MaxWidth = 300;
+        SidebarColumn.Width = sidebarWidth;
+        Workspace.ColumnDefinitions[1].Width = new GridLength(6);
+        SidebarSplitter.Width = 6;
+        SidebarSplitter.Background = Brushes.Transparent;
+        SidebarSplitter.Foreground = Brushes.Transparent;
+        SplitterLine.Visibility = Visibility.Collapsed;
+        SidebarPane.SetResourceReference(Border.BackgroundProperty, "PaneBrush");
+        ListingPane.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        SidebarPane.Padding = new Thickness(4);
+        ListingPane.Padding = new Thickness(4, 0, 4, 0);
+        foreach (var pane in new[] { SidebarPane, ListingPane })
+        {
+            pane.CornerRadius = new CornerRadius(8);
+            pane.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+            pane.BorderThickness = new Thickness(1);
+        }
+        DirectoryHeading.Visibility = Visibility.Collapsed;
+        CopyPathButton.Width = CopyPathButton.Height = 32;
+        FolderTree.Padding = new Thickness(0, 4, 0, 0);
+        FolderTree.ItemsPanel = (ItemsPanelTemplate)FindResource("FilesTreePanel");
+        FolderTree.Template = (ControlTemplate)FindResource("FilesTree");
+        UpdateFileCommands();
+        UpdateFilesChromePlacement();
+    }
+
+    public void ToggleSidebar()
+    {
+        bool hide = SidebarPane.Visibility == Visibility.Visible;
+        if (hide) sidebarWidth = SidebarColumn.Width;
+        SidebarPane.Visibility = SidebarSplitter.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        UpdateNgShortcut();
+        UpdateFilesChromePlacement();
+        SidebarColumn.MinWidth = hide ? 0 : 192;
+        SidebarColumn.Width = hide ? new GridLength(0) : sidebarWidth;
+        Workspace.ColumnDefinitions[1].Width = new GridLength(hide ? 0 : 6);
+    }
+
+    internal void SetSidebarVisible(bool visible)
+    {
+        if ((SidebarPane.Visibility == Visibility.Visible) != visible) ToggleSidebar();
+    }
+
+    internal void AttachSharedChrome(UIElement actions, UIElement footer)
+    {
+        ActionsSlot.Child = actions;
+        sharedFooter = footer;
+        UpdateFilesChromePlacement();
+    }
+
+    private void PlaceSharedFooter()
+    {
+        if (sharedFooter is not { } footer) return;
+        if (ReferenceEquals(FooterSlot.Child, footer)) FooterSlot.Child = null;
+        if (NgOverviewPanel.HasSharedFooter(footer)) NgOverviewPanel.SetSharedFooter(null);
+        if (FilesNavigation.Visibility == Visibility.Visible && NgOverviewPanel.Visibility == Visibility.Visible && NgOverviewPanel.IsDetails)
+            NgOverviewPanel.SetSharedFooter(footer);
+        else
+            FooterSlot.Child = footer;
+    }
+
+    private void UpdateFilesChromePlacement()
+    {
+        if (FilesNavigation.Visibility != Visibility.Visible) return;
+        bool overview = NgOverviewPanel.Visibility == Visibility.Visible;
+        bool details = overview && NgOverviewPanel.IsDetails;
+        FileCommands.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
+        CommandBar.Visibility = overview && SidebarPane.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (details)
+        {
+            ListingPane.SetResourceReference(Border.BackgroundProperty, "CanvasBrush");
+            ListingPane.BorderThickness = new Thickness(0);
+            ListingPane.Padding = new Thickness(0);
+            ListingPane.CornerRadius = new CornerRadius(0);
+        }
+        else
+        {
+            ListingPane.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            ListingPane.BorderThickness = new Thickness(1);
+            ListingPane.Padding = new Thickness(4, 0, 4, 0);
+            ListingPane.CornerRadius = new CornerRadius(8);
+        }
+        PlaceSharedFooter();
+    }
+
+    internal void DockSidebarActions(UIElement? reports, UIElement? settings)
+    {
+        SidebarSlot.Child = reports;
+        SettingsSlot.Child = settings;
+    }
+
+    internal void DetachSharedChrome()
+    {
+        DockSidebarActions(null, null);
+        ActionsSlot.Child = null;
+        if (sharedFooter is not null)
+        {
+            if (NgOverviewPanel.HasSharedFooter(sharedFooter)) NgOverviewPanel.SetSharedFooter(null);
+            if (ReferenceEquals(FooterSlot.Child, sharedFooter)) FooterSlot.Child = null;
+        }
+        sharedFooter = null;
+        FooterSlot.Child = null;
+    }
+
+    internal bool IsForegroundPage { get; set; } = true;
+
+    internal bool HasActiveOperation => operations.IsBusy;
+    internal void CancelActiveOperation() => operations.Cancel();
+    internal bool HasAnnotationWindow => viewers.AnnotationWindow is not null;
+    internal IReadOnlyList<Window> ViewerWindows => viewers.Windows;
+
+    internal async Task WaitForAnnotationWritesAsync()
+    {
+        while (viewers.AnnotationWindow is { IsAnnotationWriting: true } window && window.IsVisible)
+            await Task.Delay(20);
+    }
+
+    internal bool CloseAnnotationWindow()
+    {
+        if (viewers.AnnotationWindow is not { } window) return true;
+        window.Close();
+        return !window.IsVisible;
+    }
+
+    internal bool CloseSecondaryViewers()
+    {
+        foreach (var window in viewers.Windows.Where(item => !ReferenceEquals(item, viewers.AnnotationWindow)).ToArray())
+        {
+            window.Close();
+            if (window.IsVisible) return false;
+        }
+        return true;
+    }
+
+    internal void ClosePage()
+    {
+        Disconnect();
+        viewers.AnnotationWindow?.Close();
+        foreach (var window in viewers.Windows.ToArray()) window.Close();
+    }
+
+    private void UpdateFileCommands()
+    {
+        if (FilesNavigation.Visibility != Visibility.Visible) return;
+        bool listing = FileGrid.Visibility == Visibility.Visible;
+        BrowseShortcut.IsEnabled = NgShortcut.IsEnabled = client is not null && !IsBusy;
+        NgShortcut.ToolTip = IsEquipmentRoot(directory) ? "查看当前机台的 NG 批次" : "自动定位机台并查看 NG 批次";
+        System.Windows.Controls.Primitives.Selector.SetIsSelected(NgShortcut, !listing);
+        PageTitle = !listing ? "开始标注" : directory.Length == 0 ? "文件浏览" : directory.Split('/').Last();
+        HistoryBack.IsEnabled = navigation.BackPath != null;
+        HistoryForward.IsEnabled = navigation.ForwardPath != null;
+        UpButton.IsEnabled = directory.Length > 0;
+        RefreshButton.IsEnabled = UploadButton.IsEnabled = client != null;
+        ColumnButton.IsEnabled = listing && !IsBusy;
+        CopySelection.IsEnabled = listing && !IsBusy && FileGrid.SelectedItems.Count > 0;
+        DownloadButton.IsEnabled = CopySelection.IsEnabled && FileGrid.SelectedItems.Count == 1 &&
+            FileGrid.SelectedItem is RemoteEntry { IsDirectory: true } or RemoteEntry { IsZip: true };
+    }
+
+    private async void History_Click(object sender, RoutedEventArgs e)
+    {
+        bool back = sender == HistoryBack;
+        if ((back ? navigation.BackPath : navigation.ForwardPath) is not { } path) return;
+        await ExecuteAsync(ct => NavigateCoreAsync(path, path.Length == 0, ct, false, back ? -1 : 1), cancellable: true);
+    }
+
+    private void Columns_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = ColumnButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        ColumnSettings_Opened(menu, e);
+        menu.IsOpen = true;
+    }
+
+    private async void CopySelection_Click(object sender, RoutedEventArgs e) =>
+        await CopyToClipboardAsync(FileGrid.SelectedItems.Cast<RemoteEntry>().ToArray());
+
+    private async void Download_Click(object sender, RoutedEventArgs e)
+    {
+        if (FileGrid.SelectedItem is not RemoteEntry entry || client == null || IsBusy) return;
+        var endpoint = client;
+        var dialog = new SaveFileDialog
+        {
+            Title = "下载到本地（请选择新文件名）", Filter = "ZIP 压缩包|*.zip",
+            FileName = Path.GetFileName(entry.Name) + (entry.IsDirectory ? ".zip" : ""),
+            DefaultExt = ".zip", OverwritePrompt = false
+        };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true && ReferenceEquals(client, endpoint))
+            await DownloadEntryAsync(entry, dialog.FileName);
+    }
     private async void Grid_Sorting(object sender, DataGridSortingEventArgs e)
     {
         if (CollectionViewSource.GetDefaultView(FileGrid.ItemsSource) is not ListCollectionView view) return;
@@ -152,6 +396,7 @@ public partial class RemoteBrowser : UserControl
         annotationWorkflow?.Dispose();
         annotationWorkflow = new(endpoint);
         client = endpoint;
+        connectionToken = ct;
         navigation.SetClient(new RemoteDirectoryClient(endpoint));
         ProtocolWarning = null;
         navigation.InvalidateCache();
@@ -201,7 +446,10 @@ public partial class RemoteBrowser : UserControl
         UpdateAnnotateButton();
     }
     private RemoteFileClient Endpoint => client ?? throw new IOException("请先连接服务端");
-    private async Task NavigateAsync(string path, bool rebuild = false, CancellationToken ct = default, bool revealReturnedFolder = false)
+    private Task NavigateAsync(string path, bool rebuild = false, CancellationToken ct = default, bool revealReturnedFolder = false) =>
+        NavigateCoreAsync(path, rebuild, ct, revealReturnedFolder, 0);
+
+    private async Task NavigateCoreAsync(string path, bool rebuild, CancellationToken ct, bool revealReturnedFolder, int historyOffset, bool openOverview = false)
     {
         var navigationTime = Stopwatch.StartNew();
         bool ownedBusy = !busy;
@@ -213,7 +461,7 @@ public partial class RemoteBrowser : UserControl
         {
             var endpoint = Endpoint;
             string previous = directory;
-            var response = await navigation.NavigateAsync(path, listFilter, ct);
+            var response = await navigation.NavigateAsync(path, listFilter, ct, historyOffset);
             if (response is null || !ReferenceEquals(client, endpoint)) return;
             int version = navigationVersion;
             appliedVersion = version;
@@ -289,7 +537,7 @@ public partial class RemoteBrowser : UserControl
             await RefreshAnnotationStatusAsync(path, ct);
             if (version != navigationVersion) return;
             BusyText.Text = "正在读取 NG 进度…";
-            await UpdateNgOverviewAsync(path, ct);
+            await UpdateNgOverviewAsync(path, ct, openOverview);
             if (version != navigationVersion) return;
             if (resetScroll) await ResetFileScrollAsync();
             if (response.Warning is null && StatusText.Text == statusBeforeSync)
@@ -305,6 +553,7 @@ public partial class RemoteBrowser : UserControl
     }
     private void UpdateItemCount()
     {
+        UpdateFileCommands();
         int? count = client is not null && FileGrid.Visibility == Visibility.Visible
             ? Math.Max(totalCount, entries.Count) : null;
         SelectionCountChanged?.Invoke(FileGrid.SelectedItems.Count, count);
@@ -472,6 +721,11 @@ public partial class RemoteBrowser : UserControl
     private async void SetLocalFilter(string? value)
     {
         if (string.Equals(listFilter, value, StringComparison.Ordinal)) return;
+        if (value == "ng" && client is not null)
+        {
+            await EnterNgAsync(openOverview: false);
+            return;
+        }
         listFilter = value;
         if (client is null) return;
         await ExecuteAsync(async () =>
@@ -526,7 +780,9 @@ public partial class RemoteBrowser : UserControl
     }
     private TreeViewItem MakeNode(RemoteEntry entry)
     {
-        var node = new TreeViewItem { Header = RemoteTreeHelper.CreateNodeHeader(this, entry), Tag = entry };
+        bool filesRoot = FilesNavigation.Visibility == Visibility.Visible && entry.Path.Length == 0;
+        var node = new TreeViewItem { Header = RemoteTreeHelper.CreateNodeHeader(this, entry, filesRoot), Tag = entry };
+        if (filesRoot) node.Template = (ControlTemplate)FindResource("FilesTreeRoot");
         // 菜单按需创建，避免每次加载数百节点时在 UI 线程预建所有菜单。
         node.ContextMenu = new ContextMenu();
         node.ContextMenuOpening += (_, e) =>
@@ -642,7 +898,7 @@ public partial class RemoteBrowser : UserControl
             {
                 string parent = ParentPath(entry.Path);
                 var siblings = (await endpoint.CallAsync(new("list", parent))).Entries ?? [];
-                var imageViewer = new ImageViewer(endpoint, siblings.Where(e => e.IsImage).OrderBy(e => e.CreatedUtc).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray(), entry.Path);
+                var imageViewer = new ImageViewer(endpoint, siblings.Where(e => e.IsImage).OrderBy(e => e.CreatedUtc).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray(), entry.Path, connectionToken: connectionToken);
                 viewers.ShowImage(imageViewer, Window.GetWindow(this), path => RestoreViewedImageAsync(endpoint, parent, path));
                 SetStatus("已打开 " + entry.Name, "MutedBrush");
                 return;
@@ -705,7 +961,16 @@ public partial class RemoteBrowser : UserControl
     }
     private async void HostWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (!IsForegroundPage || !IsVisible) return;
         if (dragInProgress) { e.Handled = true; return; }
+        if (e.Key == Key.System && Keyboard.Modifiers == ModifierKeys.Alt && Keyboard.FocusedElement is not TextBox)
+        {
+            var button = e.SystemKey switch { Key.Left => HistoryBack, Key.Right => HistoryForward, _ => null };
+            if (button is not { IsVisible: true, IsEnabled: true }) return;
+            e.Handled = true;
+            History_Click(button, e);
+            return;
+        }
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.A or Key.C)
         {
             // 输入框里的 Ctrl+A/C 继续用于编辑文字。
@@ -762,15 +1027,14 @@ public partial class RemoteBrowser : UserControl
         await HandleBackspaceAsync();
     }
     // NG 过滤是否开启（本地个性化过滤器把 listFilter 设为 "ng"）。
-    private bool NgFilterEnabled => string.Equals(listFilter, "ng", StringComparison.OrdinalIgnoreCase);
+    private CheckBox? ngFilterToggle { get; set; }
+    private bool NgFilterEnabled => string.Equals(listFilter, "ng", StringComparison.OrdinalIgnoreCase)
+        || (FilesNavigation.Visibility == Visibility.Visible && NgOverviewPanel.Visibility == Visibility.Visible && IsEquipmentRoot(directory));
     private bool CanOpenAnnotation => !IsBusy && client is not null && annotationWindow is null;
 
-    private async Task UpdateNgOverviewAsync(string path, CancellationToken ct)
+    private async Task UpdateNgOverviewAsync(string path, CancellationToken ct, bool openOverview)
     {
-        string equipment = path.Split('/').Last();
-        if (equipment.Equals("SaveImages", StringComparison.OrdinalIgnoreCase))
-            equipment = ParentPath(path).Split('/').Last();
-        if (!NgFilterEnabled || !equipment.StartsWith("A6", StringComparison.OrdinalIgnoreCase))
+        if ((!openOverview && !NgFilterEnabled) || !IsEquipmentRoot(path))
         {
             ngProgress.Reset();
             NgOverviewPanel.ResetResult("");
@@ -790,13 +1054,86 @@ public partial class RemoteBrowser : UserControl
 
     private void SetNgOverviewVisible(bool visible)
     {
+        if (visible && NgOverviewPanel.Visibility != Visibility.Visible) NgOverviewPanel.SetDetails(false);
         NgOverviewPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         var fileVisibility = visible ? Visibility.Collapsed : Visibility.Visible;
         FileGrid.Visibility = fileVisibility;
         AnnotateButton.Visibility = fileVisibility;
-        NgOverviewOpenButton.Visibility = !visible && ngOverviewPath is not null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFilesChromePlacement();
+        UpdateNgShortcut();
         UpdateItemCount();
     }
+
+    private static bool IsEquipmentRoot(string path)
+    {
+        if (path.EndsWith("/SaveImages", StringComparison.OrdinalIgnoreCase)) path = ParentPath(path);
+        return path.Split('/').Last().StartsWith("A6", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateNgShortcut()
+    {
+        bool hasSidebar = FilesNavigation.Visibility == Visibility.Visible && SidebarPane.Visibility == Visibility.Visible;
+        StartAnnotationCommand.Visibility = !hasSidebar && FilesNavigation.Visibility == Visibility.Visible
+            && NgShortcut.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        NgOverviewOpenButton.Visibility = FilesNavigation.Visibility != Visibility.Visible && NgOverviewPanel.Visibility != Visibility.Visible
+            && ngOverviewPath is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BrowseShortcut_Click(object sender, RoutedEventArgs e)
+    {
+        if (!busy && client is not null) SetNgOverviewVisible(false);
+    }
+
+    private async void NgShortcut_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || client is null || NgOverviewPanel.Visibility == Visibility.Visible) return;
+        if (ngOverviewPath == directory) NgOverviewOpen_Click(sender, e);
+        else await EnterNgAsync(openOverview: true);
+    }
+
+    private Task EnterNgAsync(bool openOverview) => ExecuteAsync(async ct =>
+    {
+        // 只有旧版工具栏使用列表过滤，开始标注独立查询批次，返回时保持完整文件列表。
+        if (!openOverview)
+        {
+            listFilter = "ng";
+            if (ngFilterToggle is not null) ngFilterToggle.IsChecked = true;
+        }
+
+        string target = directory;
+        while (target.Length > 0 && !IsEquipmentRoot(target)) target = ParentPath(target);
+        if (target.Length == 0)
+        {
+            // 使用当前列表顺序。机型分组（如 616）下还有一层机台目录。
+            var first = FileGrid.Items.OfType<RemoteEntry>().FirstOrDefault(item => item.IsDirectory);
+            if (first is null)
+            {
+                await NavigateAsync(directory, ct: ct);
+                SetStatus("当前目录没有可进入的文件夹。", "MutedBrush");
+                return;
+            }
+            target = first.Path;
+            if (!IsEquipmentRoot(target))
+            {
+                var children = await UnfilteredEntriesAsync(target, ct);
+                target = children.FirstOrDefault(item => item.IsDirectory && IsEquipmentRoot(item.Path))?.Path ?? target;
+            }
+        }
+        else if (!openOverview)
+        {
+            // 日期和批次内手动勾选仍只过滤当前列表。
+            target = directory;
+        }
+
+        bool sameDirectory = target == directory;
+        if (openOverview && !IsEquipmentRoot(target))
+        {
+            SetStatus("当前目录下未找到 A6 机台。", "MutedBrush");
+            return;
+        }
+        await NavigateCoreAsync(target, false, ct, false, 0, openOverview);
+        if (sameDirectory) await ResetFileScrollAsync();
+    });
 
     private async void NgOverviewOpen_Click(object sender, RoutedEventArgs e)
     {
@@ -821,14 +1158,14 @@ public partial class RemoteBrowser : UserControl
             endpoint.GetAnnotationStatisticsAsync);
         if (!Current()) return;
         if (background && !loaded) return;
-        NgOverviewPanel.Render(keepScroll: true);
+        NgOverviewPanel.RenderQuery(background);
     }
 
     private static RemoteEntry BatchEntry(RemoteNgBatch batch) => new(batch.Name, batch.Path, true, 0, default, default);
 
     private async Task FocusNextNgBatchAsync(string completedFolder)
     {
-        if (!ngOverviewHasResult || NgOverviewPanel.ShowsAnnotatedOnly
+        if (!ngOverviewHasResult
             || NgOverviewPanel.Visibility != Visibility.Visible) return;
         var next = ngProgress.FindNext(completedFolder);
         if (next is null)
@@ -899,12 +1236,12 @@ public partial class RemoteBrowser : UserControl
         }
         if (!data.Images.Any(image => image.Path == selected)) { SetStatus("图片已从目录移除，请刷新后重试", "WarningBrush"); return; }
 
-        var window = new ImageViewer(endpoint, data.Images, selected, data.Context);
-        string? overview = NgOverviewPanel.IsVisible ? ngOverviewPath : null;
+        var window = new ImageViewer(endpoint, data.Images, selected, data.Context, connectionToken);
+        string? overview = ngOverviewPath;
         string from = NgOverviewPanel.StartText, to = NgOverviewPanel.EndText;
         bool CurrentOverview() => Current() && overview is not null && overview == ngOverviewPath
-            && NgOverviewPanel.IsVisible && ngOverviewHasResult && from == NgOverviewPanel.StartText && to == NgOverviewPanel.EndText;
-        viewers.ShowAnnotation(window, Window.GetWindow(this), () => IsLoaded, closed =>
+            && ngOverviewHasResult && from == NgOverviewPanel.StartText && to == NgOverviewPanel.EndText;
+        viewers.ShowAnnotation(window, Window.GetWindow(this), () => IsLoaded && IsForegroundPage, closed =>
             ApplyAnnotationOutcomeAsync(closed, workflow, folder, Current, CurrentOverview));
         Log.Information("打开标注窗口；对线文件夹 {RemoteFolder}，图片数 {ImageCount}，标注记录数 {AnnotationCount}",
             folder, data.Images.Length, data.HistoryCount);
@@ -944,7 +1281,7 @@ public partial class RemoteBrowser : UserControl
                 SetStatus(session.Message, "SuccessBrush");
                 return;
             }
-            var window = new ImageViewer(endpoint, data.Images, data.Images[0].Path, data.Context);
+            var window = new ImageViewer(endpoint, data.Images, data.Images[0].Path, data.Context, connectionToken);
             async Task Advance()
             {
                 if (await session.AdvanceAsync() && Current() && session.CurrentData is { } next)
@@ -987,7 +1324,7 @@ public partial class RemoteBrowser : UserControl
             {
                 if (ReferenceEquals(dayAnnotationSession, session)) dayAnnotationSession = null;
             };
-            viewers.ShowAnnotation(window, Window.GetWindow(this), () => IsLoaded, _ => Task.CompletedTask);
+            viewers.ShowAnnotation(window, Window.GetWindow(this), () => IsLoaded && IsForegroundPage, _ => Task.CompletedTask);
             opened = true;
         }
         finally
@@ -1353,6 +1690,7 @@ public partial class RemoteBrowser : UserControl
         if (IsBusy) return;
         using var operation = operations.TryBegin();
         if (operation is null) return;
+        UpdateFileCommands();
         dragArmed = false;
         dragSelection = null;
         UpdateAnnotateButton();
@@ -1375,6 +1713,7 @@ public partial class RemoteBrowser : UserControl
             HideBusy();
             CancelButton.Visibility = Visibility.Collapsed;
             operation.Dispose();
+            UpdateFileCommands();
             FileGrid.IsEnabled = true; FolderTree.IsEnabled = true; FilterHost.IsEnabled = true; FilterRightHost.IsEnabled = true; NavHost.IsEnabled = true;
             UpdateAnnotateButton();
         }

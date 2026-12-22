@@ -1,17 +1,14 @@
 #requires -Version 7.0
 # 在仓库根目录用独立 pwsh -File 运行。只对一次性源码副本注入测量点。
 # 依赖桌面会话，和其他窗口回归串行执行。不会使用打包配置或现场数据库。
-param([switch]$BuildOnly)
+param([switch]$BuildOnly, [switch]$FirstPageOnly)
 $ErrorActionPreference='Stop'
 $root=(Get-Location).Path
 if ($root -ne (Resolve-Path "$PSScriptRoot/../..").Path) { throw '请在解决方案根目录运行' }
 $dir=Join-Path $root ('artifacts/stage10-ui-'+[guid]::NewGuid())
 New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-$sources = git -c core.quotePath=false ls-files -- RemoteFiles.Client Shared Transfer.Core Local/NgFilter/RemoteBrowser.NgFilter.cs
+$sources = git -c core.quotePath=false ls-files --cached --others --exclude-standard -- RemoteFiles.Client Shared Transfer.Core Local/NgFilter/RemoteBrowser.NgFilter.cs
 if ($LASTEXITCODE) { throw '无法枚举测试源码' }
-if ($sources -notcontains 'Shared/Viewers/ImageReadCache.cs' -and (Test-Path Shared/Viewers/ImageReadCache.cs)) {
-    $sources += 'Shared/Viewers/ImageReadCache.cs'
-}
 foreach($file in $sources){
     if([IO.Path]::IsPathRooted($file) -or $file.Split('/') -contains '..'){throw "异常源码路径"}
     if($file -notmatch '\.(cs|csproj|xaml|ico)$|^Shared/logging.json$'){continue}
@@ -35,7 +32,7 @@ Update-ProbeSource Transfer.Core/Remote/RemoteFileClient.cs 'log.Information("�
 Update-ProbeSource Shared/ImageViewer.cs 'var thumb = ImageThumbnailService.CreateThumb(full);' 'ProbeHits++; var thumb = ImageThumbnailService.CreateThumb(full);'
 Update-ProbeSource Shared/ImageViewer.cs 'private void EnsureThumb(ImageThumbItem item)' 'public static int ProbeHits,ProbeLoads; public bool Ready => image.Source!=null && !batchTransitioning; public object? CurrentBitmap => image.Source; private void EnsureThumb(ImageThumbItem item)'
 Update-ProbeSource Shared/ImageViewer.cs 'item.Failed = false;' 'ProbeLoads++; item.Failed = false;'
-Update-ProbeSource Shared/RemoteBrowser.xaml.cs 'private async Task NavigateAsync(' 'public int ProbeCount => navigation.Entries.Count; public Task ProbeMore()=>LoadMoreAsync(); public async Task NavigateAsync('
+Update-ProbeSource Shared/RemoteBrowser.xaml.cs 'private Task NavigateAsync(' 'public int ProbeCount => navigation.Entries.Count; public Task ProbeMore()=>LoadMoreAsync(); public Task NavigateAsync('
 Update-ProbeSource RemoteFiles.Client/App.xaml.cs 'string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);' 'string localAppData = ""; if(e.Args.Contains("server")) { Task.Run(Probe.Server).GetAwaiter().GetResult(); Shutdown(); return; }'
 Update-ProbeSource RemoteFiles.Client/App.xaml.cs 'MainWindow.Show();' 'ShutdownMode=ShutdownMode.OnExplicitShutdown; Probe.Place(MainWindow); MainWindow.ContentRendered += Probe.Run; MainWindow.Show();'
 Update-ProbeSource Transfer.Core/Remote/Annotations.cs 'public sealed class JsonAnnotationRepository : IAnnotationRepository' 'public sealed class JsonAnnotationRepository : IAnnotationRepository, IAnnotationStatisticsRangeRepository'
@@ -48,12 +45,13 @@ if ($BuildOnly) { Write-Output $dir; return }
 
 # 子进程继承当前环境。在脚本返回时恢复调用者的环境。
 $previous=@{}
-foreach($name in 'PROBE_DIR','ROUND','FILETRANSFER_DISABLE_LAYOUT','FILETRANSFER_LOG_DIRECTORY'){
+foreach($name in 'PROBE_DIR','ROUND','PROBE_FIRST_PAGE','FILETRANSFER_DISABLE_LAYOUT','FILETRANSFER_LOG_DIRECTORY'){
        $previous[$name]=[Environment]::GetEnvironmentVariable($name)
 }
 try {
     $exe = Join-Path $dir 'RemoteFiles.Client/bin/Release/net10.0-windows/FileTransfer.Client.exe'
     $env:PROBE_DIR = (New-Item -ItemType Directory -Path (Join-Path $dir 'run')).FullName
+    $env:PROBE_FIRST_PAGE = if ($FirstPageOnly) { '1' } else { '0' }
     $env:FILETRANSFER_DISABLE_LAYOUT = '1'
     $env:FILETRANSFER_LOG_DIRECTORY = Join-Path $env:PROBE_DIR 'logs'
     Write-Output "测试数据与 CSV 目录 $env:PROBE_DIR"
@@ -78,7 +76,7 @@ try {
                 }
             } finally { $trace.Dispose() }
             $rows = Get-Content "$env:PROBE_DIR/$round.csv"
-            if ($client.ExitCode -ne 0 -or $rows[-1] -notlike 'batchClosed30,*') { throw "第 $round 轮采样不完整" }
+            if ($client.ExitCode -ne 0 -or $rows[-1] -notlike $(if ($FirstPageOnly) { 'page16,*' } else { 'batchClosed30,*' })) { throw "第 $round 轮采样不完整" }
             Write-Output "第 $round 轮采样完成"
         }
     } finally {

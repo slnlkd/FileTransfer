@@ -23,7 +23,9 @@ public partial class MainWindow : Window
     {
         settings = settingsPath;
         SLog.Information("准备创建Client主窗口");
-        InitializeComponent(); DataContext = this;
+        InitializeComponent();
+        ThemeManager.ApplyFiles(this, standalone: true);
+        DataContext = this;
         UpdateThemeButton();
         WindowLayout.Attach(this, "transfer-client", FileGrid);
         UpdateEmptyState();

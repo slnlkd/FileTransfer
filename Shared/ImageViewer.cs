@@ -24,6 +24,8 @@ namespace RemoteFiles.Desktop;
 public sealed class ImageViewer : Window
 {
     private readonly RemoteFileClient client;
+    private readonly CancellationToken connectionToken;
+    private readonly string serverLabel;
     private RemoteEntry[] images;
     private readonly Image image = new() { Stretch = Stretch.Fill, RenderTransformOrigin = new Point(0, 0) };
     private readonly ScaleTransform scale = new(1, 1);
@@ -94,6 +96,9 @@ public sealed class ImageViewer : Window
         || session.Error.Length > 0 || session.CurrentBatch?.Path != annotation?.FolderPath);
     private bool annotationDirty => annotationPanel?.Model.IsDirty == true;
     private bool annotationWriting => annotationPanel?.Model.IsWriting == true;
+    public bool IsAnnotationWriting => annotationWriting;
+    public bool HasUnsavedAnnotation => annotationDirty;
+    public AnnotationViewModel? AnnotationModel => annotationPanel?.Model;
     private bool imageActionBusy;
     private bool onlyAnnotated { get => navigation.OnlyAnnotated; set => navigation.OnlyAnnotated = value; }
     private readonly Button previousArrow;
@@ -137,10 +142,14 @@ public sealed class ImageViewer : Window
     public AnnotationWriteKind? AnnotationOutcome { get; private set; }
     public RemoteAnnotation? SavedAnnotation { get; private set; }
 
-    public ImageViewer(RemoteFileClient client, RemoteEntry[] images, string selected, AnnotationContext? annotation = null)
+    public ImageViewer(RemoteFileClient client, RemoteEntry[] images, string selected, AnnotationContext? annotation = null,
+        CancellationToken connectionToken = default)
     {
         UseDarkTheme();
+        ThemeLoader.ApplyClientPalette(this);
         this.client = client;
+        this.connectionToken = connectionToken;
+        serverLabel = RemoteEndpointLabel.Format(client.Host, client.Port);
         imageReads = new(client.ReadImageAsync);
         imageLoader = new(imageReads.ReadAsync);
         thumbService = new(imageReads.ReadAsync);
@@ -161,7 +170,7 @@ public sealed class ImageViewer : Window
         onlyAnnotated = annotation is { HistoryReadError: null } && thumbs[initialIndex].Annotated;
 
         Width = 1180; Height = 820; MinWidth = 720; MinHeight = 480;
-        Title = annotation is null ? "图片查看" : annotation.DisplayPath;
+        Title = annotation is null ? $"图片查看 · {serverLabel}" : $"{annotation.DisplayPath} · {serverLabel}";
         Background = ThemeBrush("CanvasBrush", Color.FromRgb(0x17, 0x1A, 0x1D));
         Foreground = ThemeBrush("InkBrush", Color.FromRgb(0xE7, 0xE9, 0xEC));
         FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
@@ -224,6 +233,16 @@ public sealed class ImageViewer : Window
         titleText.TextAlignment = TextAlignment.Center;
         Grid.SetColumn(titleText, 1);
         titleGrid.Children.Add(titleText);
+        var serverText = new TextBlock
+        {
+            Text = serverLabel,
+            Foreground = muted,
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(14, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = "来源服务器 " + serverLabel
+        };
         if (annotation is not null)
         {
             var pathLabel = annotationPathLabel = new TextBlock
@@ -232,11 +251,16 @@ public sealed class ImageViewer : Window
                 Foreground = muted,
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(14, 0, 4, 0),
+                Margin = new Thickness(10, 0, 4, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
-            titleGrid.Children.Add(pathLabel);
+            var titleLeft = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(serverText, Dock.Left);
+            titleLeft.Children.Add(serverText);
+            titleLeft.Children.Add(pathLabel);
+            titleGrid.Children.Add(titleLeft);
         }
+        else titleGrid.Children.Add(serverText);
         titleButtons.HorizontalAlignment = HorizontalAlignment.Right;
         titleButtons.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(titleButtons, 2);
@@ -704,7 +728,7 @@ public sealed class ImageViewer : Window
         columns.Children.Add(sidebar.View);
         annotationPanel = new AnnotationPanel(new AnnotationViewModel(new RemoteAnnotationClient(client, context.Target?.ResultId,
             context.DictionaryCache), context,
-            continuousOperator ?? AnnotationOperatorSettings.Load(), AnnotationOperatorSettings.Save), Resources,
+            continuousOperator ?? AnnotationOperatorSettings.Load(), AnnotationOperatorSettings.Save, connectionToken), Resources,
             () => ApplyAnnotationFilterAsync(sidebar, enabled: true));
         annotationPanel.WriteSucceeded += AnnotationWritten;
         annotationPanel.Model.PropertyChanged += (_, _) => RefreshContinuousChrome();
@@ -1246,7 +1270,7 @@ public sealed class ImageViewer : Window
         if (annotation is null) EnsureThumbsAround(index);
         titleText.Text = images[index].Name;
         titleText.ToolTip = CurrentPath;
-        Title = images[index].Name + " - 图片查看";
+        Title = images[index].Name + " - 图片查看 · " + serverLabel;
         // 切换图片时回到适应窗口，避免上一张的缩放比例影响下一张。
         fitMode = true;
         if (image.Source is null)

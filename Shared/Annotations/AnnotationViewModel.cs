@@ -7,17 +7,56 @@ namespace RemoteFiles.Desktop;
 public enum AnnotationWriteKind { Submit, Revoke, Edit }
 
 /// <summary>每个标注窗口独立的表单与异步状态。所有调用由宿主 UI 上下文串行发起。</summary>
-public sealed class AnnotationViewModel(
-    IAnnotationClient client, AnnotationContext context, string operatorName, Action<string>? saveOperator = null)
-    : INotifyPropertyChanged, IDisposable
+public sealed class AnnotationViewModel : INotifyPropertyChanged, IDisposable
 {
+    private readonly IAnnotationClient client;
+    private readonly AnnotationContext context;
+    private readonly Action<string>? saveOperator;
+    private readonly string defaultOperator;
+    private readonly CancellationToken connectionToken;
+    private readonly CancellationTokenRegistration connectionRegistration;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly string defaultOperator = operatorName;
     private CancellationTokenSource selection = new();
-    private bool disposed, isDirty, isWriting, isAddingDictionary;
+    private bool disposed, isDirty, isWriting, isAddingDictionary, connectionLost;
     private int imageVersion, dictionaryVersion;
-    private string category = "", plan = "", note = "", operatorText = operatorName, error = "";
+    private string category = "", plan = "", note = "", operatorText, error = "";
     private string? categoryDictionaryId;
+
+    public AnnotationViewModel(IAnnotationClient client, AnnotationContext context, string operatorName,
+        Action<string>? saveOperator = null, CancellationToken connectionToken = default)
+    {
+        this.client = client;
+        this.context = context;
+        this.saveOperator = saveOperator;
+        defaultOperator = operatorName;
+        operatorText = operatorName;
+        this.connectionToken = connectionToken;
+        if (connectionToken.CanBeCanceled)
+            connectionRegistration = connectionToken.Register(OnConnectionLost);
+        if (connectionToken.IsCancellationRequested)
+        {
+            connectionLost = true;
+            Invalid("连接已断开，请重新连接");
+        }
+    }
+
+    private void OnConnectionLost()
+    {
+        if (disposed) return;
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            dispatcher.BeginInvoke(new Action(MarkConnectionLost));
+        else MarkConnectionLost();
+    }
+
+    private void MarkConnectionLost()
+    {
+        if (disposed) return;
+        connectionLost = true;
+        selection.Cancel();
+        Invalid("连接已断开，请重新连接");
+        Changed(nameof(IsConnectionLost));
+    }
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action<AnnotationWriteKind>? WriteSucceeded;
     public string ImageName { get; private set; } = "";
@@ -38,6 +77,7 @@ public sealed class AnnotationViewModel(
     public bool IsWriting { get => isWriting; private set { isWriting = value; Changed(); Changed(nameof(IsBusy)); } }
     public bool IsAddingDictionary { get => isAddingDictionary; private set { isAddingDictionary = value; Changed(); Changed(nameof(IsBusy)); } }
     public bool IsBusy => IsWriting || IsAddingDictionary;
+    public bool IsConnectionLost => connectionLost;
     public AnnotationWriteKind? PendingWrite { get; private set; }
     public RemoteAnnotation? SavedAnnotation { get; private set; }
 
@@ -102,6 +142,7 @@ public sealed class AnnotationViewModel(
     public async Task LoadDictionaryAsync()
     {
         if (disposed) return;
+        if (connectionLost || connectionToken.IsCancellationRequested) { MarkConnectionLost(); return; }
         int version = ++dictionaryVersion;
         try
         {
@@ -119,6 +160,7 @@ public sealed class AnnotationViewModel(
     public async Task<bool> AddDictionaryItemAsync(AnnotationDictionaryKind kind, string text)
     {
         if (disposed || IsBusy) return false;
+        if (connectionLost || connectionToken.IsCancellationRequested) { MarkConnectionLost(); return false; }
         string name = text.Trim();
         if (name.Length == 0) return Invalid("请输入名称");
         if (name.Length > AnnotationStore.NameLimit) return Invalid($"字典项名称不能超过 {AnnotationStore.NameLimit} 个字符");
@@ -158,6 +200,7 @@ public sealed class AnnotationViewModel(
     public Task<bool> SubmitAsync()
     {
         if (disposed || IsBusy) return Task.FromResult(false);
+        if (connectionLost || connectionToken.IsCancellationRequested) { MarkConnectionLost(); return Task.FromResult(false); }
         if (TargetError is { } targetError && (!IsEditing || Category.Trim() != (History[0].CategoryName ?? "").Trim()))
             return Task.FromResult(Invalid(targetError));
         ClearError();
@@ -196,6 +239,7 @@ public sealed class AnnotationViewModel(
     public Task<bool> RevokeAsync()
     {
         if (disposed || IsBusy || History.Count == 0) return Task.FromResult(false);
+        if (connectionLost || connectionToken.IsCancellationRequested) { MarkConnectionLost(); return Task.FromResult(false); }
         if (TargetError is { } targetError) return Task.FromResult(Invalid(targetError));
         string image = ImageName;
         return WriteAsync(AnnotationWriteKind.Revoke, async ct => { await client.DeleteImageAsync(context.FolderPath, image, ct); });
@@ -203,8 +247,9 @@ public sealed class AnnotationViewModel(
 
     private async Task<bool> WriteAsync(AnnotationWriteKind kind, Func<CancellationToken, Task> write)
     {
+        if (connectionLost || connectionToken.IsCancellationRequested) { MarkConnectionLost(); return false; }
         int version = imageVersion;
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, selection.Token);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, selection.Token, connectionToken);
         PendingWrite = kind;
         IsWriting = true;
         ClearError();
@@ -214,7 +259,11 @@ public sealed class AnnotationViewModel(
             if (disposed || cancel.IsCancellationRequested || version != imageVersion) return false;
             IsDirty = false;
         }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return false; }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            if (connectionToken.IsCancellationRequested && !disposed) MarkConnectionLost();
+            return false;
+        }
         catch (Exception ex) { return disposed || version != imageVersion ? false : Invalid(ex.Message); }
         finally { IsWriting = false; }
         WriteSucceeded?.Invoke(kind);
@@ -225,6 +274,7 @@ public sealed class AnnotationViewModel(
     {
         if (disposed) return;
         disposed = true;
+        connectionRegistration.Dispose();
         lifetime.Cancel(); selection.Cancel();
         lifetime.Dispose(); selection.Dispose();
     }

@@ -161,7 +161,7 @@ public sealed class NgProgressViewModel : IDisposable
         {
             if (Current())
             {
-                if (!preserveResultOnFailure) Clear("读取 NG 总览失败：" + ex.Message);
+                if (!preserveResultOnFailure) Clear("读取标注批次失败：" + ex.Message);
                 Log.Warning(ex, "读取 NG 总览失败；目录 {RemoteDirectory}", path);
             }
             return false;
@@ -206,7 +206,7 @@ public sealed class NgProgressViewModel : IDisposable
             if (batches.Length == 0) continue;
             if (previous.TryGetValue(day.Date, out var row)) row.Update(day, batches);
             else row = new(day, batches, expanded.GetValueOrDefault(day.Date,
-                expanded.Count == 0 && !next.Any(item => item.IsExpanded) && day.Batches.Any(batch => !batch.Annotated)));
+                day.Batches.Any(batch => !batch.Annotated)));
             next.Add(row);
         }
         for (int index = 0; index < next.Count; index++)

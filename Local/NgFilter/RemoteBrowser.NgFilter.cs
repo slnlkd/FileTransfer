@@ -9,7 +9,7 @@ public partial class RemoteBrowser
     // 个性化 NG 过滤入口；不在仓库中提供时界面保持通用。
     partial void BuildLocalFilters(StackPanel host, StackPanel filters)
     {
-        var check = new CheckBox
+        var check = ngFilterToggle = new CheckBox
         {
             Content = "只看NG",
             Margin = new Thickness(0, 0, 10, 0),

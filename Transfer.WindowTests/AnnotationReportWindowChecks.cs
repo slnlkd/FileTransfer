@@ -50,11 +50,12 @@ internal static partial class RemoteWindowChecks
         client.Show();
         try
         {
-            ((ComboBox)client.FindName("EndpointBox")).Text = $"127.0.0.1:{service.Port}";
+            ((TextBox)client.FindName("EndpointBox")).Text = $"127.0.0.1:{service.Port}";
             Click(client, "ConnectButton");
-            await WaitAsync(() => Equals(((Button)client.FindName("ConnectButton")).Content, "重新连接")
+            await WaitAsync(() => client.FindName("Browser") is not null
+                && ((TextBlock)client.FindName("StatusText")).Text.StartsWith("已连接")
                 && ((Button)client.FindName("ConnectButton")).IsEnabled);
-            var open = FindButton(client, "标注报表") ?? throw new Exception("右上角应提供标注报表入口");
+            var open = FindButton(client, "标注报表") ?? throw new Exception("快速访问应提供标注报表入口");
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var report = client.OwnedWindows.OfType<Window>().Single(window => window.Title.Contains("标注报表"));
             var grid = (DataGrid)report.FindName("ReportGrid");
@@ -149,12 +150,17 @@ internal static partial class RemoteWindowChecks
             report.UpdateLayout();
             if (((FrameworkElement)report.FindName("Pager")).ActualHeight > 26.5)
                 throw new Exception("报表分页控件应使用紧凑高度");
+            foreach (var control in new Control[] { dateInput, endDate, query, (TextBox)report.FindName("DeviceFilter"), (ComboBox)report.FindName("TypeFilter") })
+                if (Math.Abs(control.ActualHeight - 32) > 0.75)
+                    throw new Exception($"报表筛选控件高度不一致 {control.Name} {control.ActualHeight}");
+            ServerTabsChecks.CaptureStandalone(report, "report.png");
             double wideFilterWidth = filters.ActualWidth;
             if (Math.Abs(wideFilterWidth - grid.ActualWidth) > 0.5
                 || Math.Abs(query.TranslatePoint(new Point(query.ActualWidth, 0), filters).X - wideFilterWidth) > 0.5)
                 throw new Exception("宽窗口中筛选行应铺满表格宽度，查询按钮贴齐右侧");
             report.Width = report.MinWidth;
             report.UpdateLayout();
+            ServerTabsChecks.CaptureStandalone(report, "report-narrow.png");
             dateInput.ApplyTemplate();
             if (dateInput.DisplayDateEnd != today || endDate.DisplayDateEnd != today
                 || dateInput.Template.FindName("PART_TextBox", dateInput) is not TextBox { Visibility: Visibility.Collapsed }

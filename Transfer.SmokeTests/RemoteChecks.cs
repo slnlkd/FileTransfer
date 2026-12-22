@@ -39,6 +39,11 @@ internal static class RemoteChecks
         string updateDestination = Path.Combine(testRoot, "update-download.zip");
         await client.DownloadUpdateAsync(updateInfo, updateDestination);
         check((await File.ReadAllBytesAsync(updateDestination)).SequenceEqual(updateBytes), "更新包下载与 SHA-256 校验");
+        string classicDestination = Path.Combine(testRoot, "classic.zip");
+        await ExpectRejected(() => client.DownloadClassicAsync(classicDestination), check, "未部署经典版不能回退到最新包");
+        await File.WriteAllBytesAsync(Path.Combine(updateRoot, ClassicClientRelease.FileName), updateBytes);
+        await ExpectRejected(() => client.DownloadClassicAsync(classicDestination), check, "拒绝伪装成经典版的文件");
+        check(!File.Exists(classicDestination) && await client.CheckUpdateAsync() == updateInfo, "拒绝回退后不改变更新清单");
         string publishRoot = Path.Combine(root, "FileTransfer.Server", "updates");
         Directory.CreateDirectory(publishRoot);
         foreach (var file in Directory.GetFiles(updateRoot)) File.Copy(file, Path.Combine(publishRoot, Path.GetFileName(file)));

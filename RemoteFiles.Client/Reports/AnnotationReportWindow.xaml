@@ -60,6 +60,7 @@
                 </Style.Triggers>
             </Style>
             <Style x:Key="ReportFooterButton" TargetType="Button" BasedOn="{StaticResource FormButton}">
+                <Setter Property="MinHeight" Value="26"/>
                 <Setter Property="Height" Value="26"/>
                 <Setter Property="Padding" Value="8,0"/>
             </Style>
@@ -74,8 +75,8 @@
         </Grid.RowDefinitions>
         <Grid x:Name="Filters" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="0.9*" MinWidth="94"/>
-                <ColumnDefinition Width="0.9*" MinWidth="94"/>
+                <ColumnDefinition Width="0.9*" MinWidth="108"/>
+                <ColumnDefinition Width="0.9*" MinWidth="108"/>
                 <ColumnDefinition Width="0.9*" MinWidth="94"/>
                 <ColumnDefinition Width="1.1*" MinWidth="99"/>
                 <ColumnDefinition Width="0.8*" MinWidth="70"/>
@@ -119,7 +120,7 @@
         </Grid>
         <Border Grid.Row="1" MinHeight="34" Margin="0,0,0,8" Padding="10,4"
                 Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource HairlineBrush}"
-                BorderThickness="1" CornerRadius="{DynamicResource ControlCornerRadius}"
+                BorderThickness="1" CornerRadius="{DynamicResource PanelCornerRadius}"
                 ToolTip="按所选对线日期统计，同一机台同一天同一批次只计一次。">
             <DockPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">

@@ -3,7 +3,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <Version>2.2.0</Version>
+    <DefineConstants>$(DefineConstants);REMOTE_FILES_CLIENT</DefineConstants>
+    <Version>2.4.0</Version>
     <AssemblyName>FileTransfer.Client</AssemblyName>
     <ApplicationIcon>Assets/FileTransfer.Client.ico</ApplicationIcon>
   </PropertyGroup>
@@ -35,6 +36,7 @@
 
   <ItemGroup>
     <Page Include="../Shared/RemoteBrowser.xaml" Link="RemoteBrowser.xaml" />
+    <InternalsVisibleTo Include="Transfer.WindowTests" />
     <Page Include="../Shared/Browser/NgOverviewView.xaml" Link="Browser/NgOverviewView.xaml" />
     <Compile Include="../Shared/RemoteBrowser.xaml.cs" Link="RemoteBrowser.xaml.cs" />
     <Page Include="../Shared/Theme/Tokens.xaml" Link="Theme/Tokens.xaml" />

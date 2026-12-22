@@ -17,13 +17,15 @@ internal static class LocalReleaseBuilder
     internal static string NextVersion(string repository, string serverVersion)
     {
         var project = XDocument.Load(Path.Combine(repository, "RemoteFiles.Client", "RemoteFiles.Client.csproj"));
-        var versions = new List<Version> { Version.Parse(serverVersion),
-            Version.Parse(project.Descendants("Version").First().Value) };
+        var source = Version.Parse(NormalizeVersion(project.Descendants("Version").First().Value));
+        var versions = new List<Version> { Version.Parse(serverVersion) };
         string packages = Path.Combine(repository, "artifacts", "updates");
         if (Directory.Exists(packages))
             foreach (string directory in Directory.GetDirectories(packages))
                 if (Version.TryParse(Path.GetFileName(directory), out var version)) versions.Add(version);
         var latest = versions.Max()!;
+        // 首次发布新主线时直接使用源码版本，已生成的版本仍不可复用。
+        if (source > latest) return source.ToString(3);
         if (latest.Build >= 65534) throw new IOException("补丁版本号已达到上限，请先调整项目版本。");
         return $"{latest.Major}.{latest.Minor}.{Math.Max(0, latest.Build) + 1}";
     }

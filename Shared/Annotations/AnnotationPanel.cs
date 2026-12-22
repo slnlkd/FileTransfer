@@ -113,19 +113,21 @@ public sealed class AnnotationPanel : UserControl, IDisposable
                 break;
             case nameof(AnnotationViewModel.IsBusy):
             case nameof(AnnotationViewModel.IsDirty):
+            case nameof(AnnotationViewModel.IsConnectionLost):
                 UpdateActionAvailability();
                 break;
         }
     }
     private void UpdateActionAvailability()
     {
-        bool canChoose = !model.IsBusy && !loadingDictionary;
+        bool available = !model.IsConnectionLost;
+        bool canChoose = available && !model.IsBusy && !loadingDictionary;
         categoryPicker!.IsEnabled = planPicker!.IsEnabled = canChoose;
         foreach (var button in dictionaryEditors) button.IsEnabled = canChoose;
-        operatorBox!.IsReadOnly = model.IsEditing || model.IsWriting;
-        noteBox!.IsReadOnly = model.IsWriting;
-        revokeButton!.IsEnabled = !model.IsBusy && model.TargetError is null;
-        submitButton!.IsEnabled = !model.IsBusy && (model.IsEditing ? model.IsDirty : model.TargetError is null && !loadingDictionary);
+        operatorBox!.IsReadOnly = model.IsEditing || model.IsWriting || !available;
+        noteBox!.IsReadOnly = model.IsWriting || !available;
+        revokeButton!.IsEnabled = available && !model.IsBusy && model.TargetError is null;
+        submitButton!.IsEnabled = available && !model.IsBusy && (model.IsEditing ? model.IsDirty : model.TargetError is null && !loadingDictionary);
     }
 
     private void UpdateError()
@@ -280,6 +282,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             Content = "提交标注",
             MinWidth = 112,
             FontWeight = FontWeights.SemiBold,
+            FocusVisualStyle = ThemeStyle("ButtonFocusVisualStyle"),
             Style = ThemeStyle("FormPrimaryButton")
         };
         submitButton.Click += async (_, _) => await SubmitAnnotationAsync();
@@ -289,6 +292,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             ToolTip = "删除当前图片的全部标注记录",
             MinWidth = 96,
             Margin = new Thickness(0, 0, 8, 0),
+            FocusVisualStyle = ThemeStyle("ButtonFocusVisualStyle"),
             Style = ThemeStyle("FormDangerButton"),
             Visibility = Visibility.Collapsed
         };
@@ -389,6 +393,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             Style = ThemeStyle("IconGlyph"),
             Width = 10,
             Height = 6,
+            UseLayoutRounding = false,
             Stretch = Stretch.Uniform,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 0, 0),
@@ -439,7 +444,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
         {
             Child = new StackPanel { Children = { contextRow, annotationImageName, metaRow, annotationHistory } },
             Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 7, 10, 7),
-            CornerRadius = new CornerRadius(6), BorderBrush = line, BorderThickness = new Thickness(1)
+            CornerRadius = (CornerRadius)FindResource("PanelCornerRadius"), BorderBrush = line, BorderThickness = new Thickness(1)
         };
         card.SetResourceReference(Border.BackgroundProperty, "HeaderBrush");
         return card;
@@ -663,7 +668,7 @@ public sealed class AnnotationPanel : UserControl, IDisposable
             var tag = new Button
             {
                 Content = new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis },
-                Style = ThemeStyle("FormButton"), Height = 26,
+                Style = ThemeStyle("FormButton"), Height = 26, MinHeight = 26,
                 Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(0, 6, 4, 0),
                 MaxWidth = 220, ToolTip = "添加到备注：" + item.Name
             };

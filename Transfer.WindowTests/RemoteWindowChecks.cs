@@ -22,6 +22,18 @@ using ProcessViewer = RemoteClient::RemoteFiles.Desktop.ProcessViewer;
 
 internal static partial class RemoteWindowChecks
 {
+    private static void SaveSidebarPreview(FrameworkElement surface, string name)
+    {
+        if (Environment.GetEnvironmentVariable("FILETRANSFER_SHELL_PREVIEW") is not { Length: > 0 } folder) return;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(surface.ActualWidth * 2),
+            (int)Math.Ceiling(surface.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
+        bitmap.Render(surface);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = File.Create(Path.Combine(folder, name + ".png"));
+        encoder.Save(output);
+    }
+
     public static async Task RunGroupAsync(string group, string temp)
     {
         switch (group)
@@ -34,6 +46,7 @@ internal static partial class RemoteWindowChecks
             case "report-state": await ReportViewModelChecks.RunAsync(); break;
             case "viewer-state": await ViewerStateChecks.RunAsync(); break;
             case "ng-overview": await NgOverviewViewChecks.RunAsync(); break;
+            case "ng-preview": await NgPreviewChecks.RunAsync(temp); break;
             case "continuous-annotation": await DayAnnotationChecks.RunStateAsync(); await CheckContinuousAnnotationAsync(temp); break;
             case "navigation": await CheckNavigationBusyAsync(temp); break;
             case "images": await CheckImageViewerGroupAsync(temp); break;
@@ -99,32 +112,37 @@ internal static partial class RemoteWindowChecks
         string blocked = Path.Combine(temp, "settings-blocked");
         await File.WriteAllTextAsync(blocked, "file, not directory");
         var blockedClient = new ClientWindow(Path.Combine(blocked, "client.json")); Prepare(blockedClient); blockedClient.Show();
-        ((ComboBox)blockedClient.FindName("EndpointBox")).Text = $"127.0.0.1:{port}"; Click(blockedClient, "ConnectButton");
-        await WaitAsync(() => ((Button)blockedClient.FindName("ConnectButton")).IsEnabled);
+        ((TextBox)blockedClient.FindName("EndpointBox")).Text = $"127.0.0.1:{port}"; Click(blockedClient, "ConnectButton");
+        await WaitAsync(() => ((Button)blockedClient.FindName("ConnectButton")).IsEnabled
+            && ((TextBlock)blockedClient.FindName("StatusText")).Text.StartsWith("已连接"));
         if (!((TextBlock)blockedClient.FindName("StatusText")).Text.StartsWith("已连接")) throw new Exception("配置无法保存时不应断开成功的连接");
         await CloseAsync(blockedClient);
         string connectionSettings = Path.Combine(temp, "remote-client-ui.json");
         await File.WriteAllTextAsync(connectionSettings, JsonSerializer.Serialize(new { Host = "localhost", Port = port }));
         var client = new ClientWindow(connectionSettings); Prepare(client); client.Show();
-        var endpointBox = (ComboBox)client.FindName("EndpointBox");
-        if (endpointBox.Text != $"localhost:{port}" || !endpointBox.IsEditable)
-            throw new Exception("可编辑地址下拉框应读取旧版连接设置");
+        var endpointBox = (TextBox)client.FindName("EndpointBox");
+        if (endpointBox.Text != $"localhost:{port}")
+            throw new Exception("地址输入框应读取旧版连接设置");
+        ((Button)client.FindName("AddServerTabButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var presetList = (ListBox)client.FindName("ServerChooserList");
         foreach (int suffix in new[] { 181, 182, 183 })
-            if (!endpointBox.Items.Contains($"10.100.40.{suffix}:9501") || endpointBox.Items.Contains($"10.100.40.{suffix}:9502"))
+            if (!presetList.Items.OfType<ListBoxItem>().Any(item => Equals(item.Tag, $"10.100.40.{suffix}:9501"))
+                || presetList.Items.OfType<ListBoxItem>().Any(item => Equals(item.Tag, $"10.100.40.{suffix}:9502")))
                 throw new Exception("三台服务器只能预置 9501 端口");
-        endpointBox.SelectedItem = "10.100.40.183:9501";
+        presetList.SelectedItem = presetList.Items.OfType<ListBoxItem>().Single(item => Equals(item.Tag, "10.100.40.183:9501"));
         if (endpointBox.Text != "10.100.40.183:9501") throw new Exception("选择预设应填入完整地址");
-        endpointBox.ApplyTemplate();
-        var endpointInput = (TextBox)endpointBox.Template.FindName("PART_EditableTextBox", endpointBox);
-        endpointInput.Text = $"127.0.0.1:{port}";
-        if (endpointBox.Text != endpointInput.Text) throw new Exception("手动输入应更新待连接的地址和端口");
+        ((System.Windows.Controls.Primitives.Popup)client.FindName("ServerChooserPopup")).IsOpen = false;
+        endpointBox.Text = $"127.0.0.1:{port}";
+        if (endpointBox.Text != $"127.0.0.1:{port}") throw new Exception("手动输入应更新待连接的地址和端口");
         Click(client, "ConnectButton");
         var browser = (ClientBrowser)client.FindName("Browser"); var grid = (DataGrid)browser.FindName("FileGrid");
         var tree = (TreeView)browser.FindName("FolderTree");
-        await WaitAsync(() => grid.Items.Count == 4 && ((Button)client.FindName("ConnectButton")).IsEnabled);
+        // 目录先于异步保存完成，等保存结束的连接状态出现后再重开。
+        await WaitAsync(() => grid.Items.Count == 4 && ((Button)client.FindName("ConnectButton")).IsEnabled
+            && ((TextBlock)client.FindName("StatusText")).Text.StartsWith("已连接"));
         var reopenedSettings = new ClientWindow(connectionSettings); Prepare(reopenedSettings); reopenedSettings.Show();
-        var reopenedEndpoints = (ComboBox)reopenedSettings.FindName("EndpointBox");
-        if (reopenedEndpoints.Text != $"127.0.0.1:{port}" || !reopenedEndpoints.Items.Contains($"localhost:{port}"))
+        var reopenedEndpoints = (TextBox)reopenedSettings.FindName("EndpointBox");
+        if (reopenedEndpoints.Text != $"127.0.0.1:{port}")
             throw new Exception("应保存并恢复最近连接的自定义地址和端口");
         await CloseAsync(reopenedSettings);
         endpointBox.Text = "127.0.0.1:65536";
@@ -132,7 +150,7 @@ internal static partial class RemoteWindowChecks
         if (!((TextBlock)client.FindName("StatusText")).Text.Contains("65535") || grid.Items.Count != 4)
             throw new Exception("无效端口应提示范围并保留当前目录");
         endpointBox.Text = $"127.0.0.1:{port}";
-        Console.WriteLine("通过：可编辑服务端下拉、地址和端口预设、旧配置与最近连接");
+        Console.WriteLine("通过：服务端地址输入、预设列表、旧配置与最近连接恢复");
         var rootOrder = grid.Items.Cast<RemoteEntry>().ToArray();
         if (rootOrder.SkipWhile(e => e.IsDirectory).Any(e => e.IsDirectory))
             throw new Exception("按名称排序未把文件夹排在文件前");
@@ -398,6 +416,9 @@ internal static partial class RemoteWindowChecks
         scrollNode.IsExpanded = true;
         await WaitAsync(() => scrollNode.Items.Count > 50);
         await FlushAsync(tree);
+        var sharedRoot = (TreeViewItem)tree.Items[0];
+        var rootHeading = (FrameworkElement)sharedRoot.Template.FindName("PART_Header", sharedRoot);
+        double headingTop = rootHeading.TranslatePoint(new Point(), tree).Y;
         var directoryScroll = FindDescendant<ScrollViewer>(tree) ?? throw new Exception("缺少目录树滚动容器");
         var directoryBar = FindDescendant<System.Windows.Controls.Primitives.ScrollBar>(directoryScroll)
             ?? throw new Exception("缺少目录树滚动条");
@@ -418,7 +439,11 @@ internal static partial class RemoteWindowChecks
         await FlushAsync(tree);
         if (Math.Abs(directoryScroll.VerticalOffset - directoryScroll.ScrollableHeight) > 1)
             throw new Exception("目录树拖动滚动条无法到达底部");
-        Console.WriteLine("通过：展开大量子目录后显示滚动条，滚轮和滑块滚动生效");
+        if (Math.Abs(rootHeading.TranslatePoint(new Point(), tree).Y - headingTop) > 1 ||
+            directoryScroll.TranslatePoint(new Point(), tree).Y < headingTop + rootHeading.ActualHeight)
+            throw new Exception("滚动子目录时共享目录标题应固定在滚动区域上方");
+        SaveSidebarPreview((FrameworkElement)browser.FindName("SidebarPane"), "scrolled");
+        Console.WriteLine("通过：共享目录固定，子目录滚轮和滑块滚动生效");
         scrollNode.IsSelected = true;
         await WaitAsync(() => !browser.IsBusy && grid.Items.Count > 1);
         await FlushAsync(browser);
@@ -627,9 +652,10 @@ internal static partial class RemoteWindowChecks
             updateProbe.Start(); int updatePort = ((System.Net.IPEndPoint)updateProbe.LocalEndpoint).Port; updateProbe.Stop();
             updateService.Start(updatePort);
             var updateClient = new ClientWindow(Path.Combine(temp, "remote-client-update.json")); Prepare(updateClient); updateClient.Show();
-            ((ComboBox)updateClient.FindName("EndpointBox")).Text = $"127.0.0.1:{updatePort}";
+            ((TextBox)updateClient.FindName("EndpointBox")).Text = $"127.0.0.1:{updatePort}";
             Click(updateClient, "ConnectButton");
-            await WaitAsync(() => Equals(((Button)updateClient.FindName("ConnectButton")).Content, "重新连接"));
+            await WaitAsync(() => updateClient.FindName("Browser") is not null
+                && ((TextBlock)updateClient.FindName("StatusText")).Text.StartsWith("已连接"));
             if (((Button)updateClient.FindName("UpdateBadge")).Visibility != Visibility.Collapsed)
                 throw new Exception("尚未发布更新时不应显示更新提示");
             // 连接保持不动，服务端后来才发布清单；客户端应通过定时探测自动出现更新提示。
@@ -637,6 +663,19 @@ internal static partial class RemoteWindowChecks
                 JsonSerializer.Serialize(new { version = "9.9.9", file = "client.zip", sha256 = updateHash, notes = updateNotes }));
             await WaitAsync(() => ((Button)updateClient.FindName("UpdateBadge")).Visibility == Visibility.Visible);
             var shownBadge = (Button)updateClient.FindName("UpdateBadge");
+            if (shownBadge.IsVisible) throw new Exception("更新下载入口应收在设置内");
+            Click(updateClient, "SettingsButton");
+            await FlushAsync(updateClient);
+            var checkButton = (Button)updateClient.FindName("CheckUpdatesButton");
+            var publishButton = (Button)updateClient.FindName("PublishButton");
+            var menuSurface = (FrameworkElement)((System.Windows.Controls.Primitives.Popup)updateClient.FindName("SettingsPopup")).Child;
+            var downloadAt = shownBadge.TranslatePoint(new Point(), menuSurface);
+            var checkAt = checkButton.TranslatePoint(new Point(), menuSurface);
+            if (!shownBadge.IsVisible || downloadAt.X < checkAt.X + checkButton.ActualWidth - 1 ||
+                Math.Abs(downloadAt.Y - checkAt.Y) > 1 ||
+                (publishButton.IsVisible && publishButton.TranslatePoint(new Point(), menuSurface).Y >= checkAt.Y))
+                throw new Exception("设置中下载应在检查更新右侧，发布应在检查更新上方");
+            SaveSidebarPreview(menuSurface, "settings-update");
             if (shownBadge.ToolTip is not ToolTip { Content: TextBlock updateText } tip
                 || !updateText.Text.Contains("9.9.9") || !updateText.Text.EndsWith(updateNotes, StringComparison.Ordinal)
                 || updateText.TextWrapping != TextWrapping.Wrap)
@@ -649,14 +688,20 @@ internal static partial class RemoteWindowChecks
             if (shownBadge.Content is not System.Windows.Shapes.Path) throw new Exception("更新提示应使用图标而不是文字");
             await FlushAsync(updateClient);
             var themeGlyph = (System.Windows.Shapes.Path)updateClient.FindName("ThemeIcon");
-            var logsGlyph = (System.Windows.Shapes.Path)(FindButton(updateClient, "查看日志")
-                ?? throw new Exception("缺少日志按钮")).Content;
+            var logsButton = (Button)updateClient.FindName("LogsButton");
+            var logsGlyph = (System.Windows.Shapes.Path)logsButton.Content;
             var reportButton = FindButton(updateClient, "标注报表") ?? throw new Exception("缺少标注报表按钮");
-            if (reportButton.Content is not System.Windows.Shapes.Path reportGlyph
-                || !ReferenceEquals(reportButton.Style.BasedOn, updateClient.FindResource("RoundIconButton")))
-                throw new Exception("标注报表应使用与主题和日志一致的圆形图标按钮");
+            var toolbarThemeButton = (Button)updateClient.FindName("ThemeButton");
+            if (reportButton.Content is not Image { Source: System.Windows.Media.DrawingImage, ActualWidth: 16, ActualHeight: 16 }
+                || !logsButton.IsVisible || !toolbarThemeButton.IsVisible
+                || toolbarThemeButton.Content is not System.Windows.Shapes.Path
+                || !ReferenceEquals(reportButton.Style, toolbarThemeButton.Style)
+                || !ReferenceEquals(logsButton.Style, toolbarThemeButton.Style)
+                || reportButton.ActualWidth < 32 || Math.Abs(reportButton.ActualHeight - 28) > 0.5
+                || logsButton.ActualHeight < 32 || toolbarThemeButton.ActualHeight < 32)
+                throw new Exception("报表应使用 28 DIP 紧凑导航行，主题和日志应保留 32 DIP 菜单热区");
             double iconSize = (double)updateClient.FindResource("IconCanvasSize");
-            foreach (var glyph in new[] { reportGlyph, themeGlyph, logsGlyph })
+            foreach (var glyph in new[] { themeGlyph, logsGlyph })
             {
                 Console.WriteLine($"工具栏图标尺寸：{glyph.Name}，容器 {glyph.ActualWidth} × {glyph.ActualHeight}，图形 {glyph.RenderedGeometry.Bounds}");
                 if (Math.Abs(glyph.ActualWidth - iconSize) > 0.01 || Math.Abs(glyph.ActualHeight - iconSize) > 0.01
@@ -664,6 +709,7 @@ internal static partial class RemoteWindowChecks
                     || glyph.RenderedGeometry.Bounds.Height > iconSize)
                     throw new Exception($"实际窗口中的报表、主题与日志图标应适配 {iconSize} 个逻辑像素的统一画布");
             }
+            ((System.Windows.Controls.Primitives.Popup)updateClient.FindName("SettingsPopup")).IsOpen = false;
             if (Environment.GetEnvironmentVariable("FILETRANSFER_TOOLBAR_PREVIEW") is { Length: > 0 } previewPath)
             {
                 var content = (FrameworkElement)updateClient.Content;

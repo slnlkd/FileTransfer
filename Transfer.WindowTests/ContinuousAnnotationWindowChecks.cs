@@ -240,9 +240,9 @@ internal static partial class RemoteWindowChecks
             if (pageStart.IsEnabled) throw new Exception("改动日期后不能用旧结果启动连续标注");
             FindButton(overview, "查询")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !browser.IsBusy && pageStart.IsEnabled);
-            ((RadioButton)NgPart(browser, "NgDoneFilter")).IsChecked = true;
-            if (pageStart.IsEnabled) throw new Exception("仅显示已标注时没有可开始的批次");
-            ((RadioButton)NgPart(browser, "NgPendingFilter")).IsChecked = true;
+            if (overview.FindName("NgDoneFilter") != null || overview.FindName("NgPendingFilter") != null
+                || pageStart.ToolTip is not string hint || !hint.Contains("全部 2 批未标注"))
+                throw new Exception("混合状态下应直接启动跨日期的两个待标注批次");
             pageStart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitAsync(() => !browser.IsBusy && host.OwnedWindows.OfType<ImageViewer>().Any());
             var acrossDays = host.OwnedWindows.OfType<ImageViewer>().Single();
@@ -259,7 +259,7 @@ internal static partial class RemoteWindowChecks
             await WaitAsync(() => !acrossDays.IsVisible && !pageStart.IsEnabled);
             if (!((TextBlock)browser.FindName("StatusText")).Text.Contains("当前页面 NG 批次已全部标注完成"))
                 throw new Exception("工具栏连续标注结束时应提示当前页面完成");
-            Console.WriteLine("通过：连续标注单日和总览入口、同窗跨日期、完整批次、重试和跳过、筛选、断线停止及完成关窗");
+            Console.WriteLine("通过：连续标注单日和总览入口、同窗跨日期、完整批次、重试和跳过、混合状态、断线停止及完成关窗");
         }
         finally { await CloseAsync(host); }
     }

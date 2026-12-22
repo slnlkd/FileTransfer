@@ -35,7 +35,10 @@ internal static partial class RemoteWindowChecks
         try
         {
             typeof(Transfer.Core.AppLogging).GetProperty("LogDirectory")!.SetValue(null, folder);
-            var logsButton = FindButton(client, "查看日志") ?? throw new Exception("缺少日志按钮");
+            ((Button)client.FindName("SettingsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var logsButton = (Button)client.FindName("LogsButton");
+            if (!logsButton.IsVisible || ((Button)client.FindName("CheckUpdatesButton")).IsEnabled)
+                throw new Exception("无连接时设置应允许查看日志并禁用更新检查");
             logsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var viewer = client.OwnedWindows.OfType<Window>().Single(w => w.Title == "客户端日志");
             var editor = FindDescendant<TextBox>(viewer)!;
