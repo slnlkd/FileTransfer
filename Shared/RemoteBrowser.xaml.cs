@@ -334,6 +334,11 @@ public partial class RemoteBrowser : UserControl
     public RemoteBrowser()
     {
         InitializeComponent();
+        ngProgress.MachineStatusChanged += () =>
+        {
+            foreach (var node in FolderTree.Items.OfType<TreeViewItem>())
+                RemoteTreeHelper.UpdateMachineStatus(node, ngProgress);
+        };
         NgOverviewPanel.QueryRequested += async (_, _) =>
         {
             if (client is not null) await ExecuteAsync(ct => RefreshNgOverviewAsync(ct), cancellable: true);
@@ -782,6 +787,7 @@ public partial class RemoteBrowser : UserControl
     {
         bool filesRoot = FilesNavigation.Visibility == Visibility.Visible && entry.Path.Length == 0;
         var node = new TreeViewItem { Header = RemoteTreeHelper.CreateNodeHeader(this, entry, filesRoot), Tag = entry };
+        RemoteTreeHelper.UpdateMachineStatus(node, ngProgress);
         if (filesRoot) node.Template = (ControlTemplate)FindResource("FilesTreeRoot");
         // 菜单按需创建，避免每次加载数百节点时在 UI 线程预建所有菜单。
         node.ContextMenu = new ContextMenu();
@@ -1155,7 +1161,7 @@ public partial class RemoteBrowser : UserControl
             && path == ngOverviewPath && NgOverviewPanel.Visibility == Visibility.Visible && NgOverviewPanel.IsLoaded
             && startText == NgOverviewPanel.StartText.Trim() && endText == NgOverviewPanel.EndText.Trim();
         bool loaded = await ngProgress.QueryAsync(startText, endText, endpoint.GetNgOverviewAsync, ct, Current, background,
-            endpoint.GetAnnotationStatisticsAsync);
+            endpoint.GetAnnotationStatisticsAsync, endpoint.GetPendingMachinesAsync);
         if (!Current()) return;
         if (background && !loaded) return;
         NgOverviewPanel.RenderQuery(background);

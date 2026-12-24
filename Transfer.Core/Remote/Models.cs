@@ -49,7 +49,11 @@ public record RemoteDictionary(RemoteDictionaryItem[] Categories, RemoteDictiona
 public record RemoteBatchKey(DateTime Date, string Batch);
 public record RemoteNgBatch(string Name, string Path, bool Annotated);
 public record RemoteNgDay(DateTime Date, RemoteNgBatch[] Batches);
-public record RemoteAnnotationStatistics(string EquipmentType, int Annotated, int Unannotated);
+public record RemoteMachineStatistics(string EquipmentNo, int Annotated, int Unannotated);
+public record RemoteAnnotationStatistics(string EquipmentType, int Annotated, int Unannotated)
+{
+    public RemoteMachineStatistics[]? Machines { get; init; }
+}
 public record RemoteAnnotationTarget(string? ResultId = null, string? Error = null);
 public record RemoteRequest(string Command, string Path = "", string? Text = null, string? Version = null,
     string? EncodingName = null, long Length = 0, string? Sha256 = null, bool Overwrite = false,

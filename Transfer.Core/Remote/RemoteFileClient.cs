@@ -369,6 +369,33 @@ public sealed class RemoteFileClient(string host, int port)
         return await AnnotationStatistics.ReadDaysAsync(start, end.AddDays(1), GetAnnotationStatisticsAsync, ct).ConfigureAwait(false);
     }
 
+    // 旧版统计只有机型总数。按日期批量关联两份仓储结果，不枚举远程目录或读取图片。
+    public async Task<string[]> GetPendingMachinesAsync(DateTime start, DateTime end, CancellationToken ct)
+    {
+        var ng = QueryNgImageExportAsync(new(start, end), null, ct);
+        var annotations = GetAnnotationReportAsync(start, end, "", ct: ct);
+        await Task.WhenAll(ng, annotations).ConfigureAwait(false);
+
+        static (string Machine, DateTime Day, string Batch) Key(string machine, DateTime day, string? batch) =>
+            (machine.Trim().ToUpperInvariant(), day.Date, BatchNames.Normalize(batch).ToUpperInvariant());
+
+        var marked = new HashSet<(string Machine, DateTime Day, string Batch)>();
+        foreach (var row in await annotations.ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.EquipmentNo is { } machine && row.AutoLineDate is { } day)
+                marked.Add(Key(machine, day, row.BatchNumber));
+        }
+        var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in await ng.ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            var key = Key(row.EquipmentNo, row.Date, row.Batch);
+            if (!marked.Contains(key)) pending.Add(key.Machine);
+        }
+        return pending.ToArray();
+    }
+
     public async Task<RemoteAnnotation[]> GetAnnotationReportAsync(DateTime start, DateTime end, string equipmentFilter,
         IProgress<int>? progress = null, CancellationToken ct = default, RemoteAnnotationReportFilter? filter = null)
     {

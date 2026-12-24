@@ -118,11 +118,15 @@ internal sealed partial class OracleFailureAnalysisRepository : IAnnotationRepos
         command.Parameters.Add("pEndTime", OracleDbType.TimeStamp).Value = endExclusive;
         command.Parameters.Add("pStartDate", OracleDbType.Date).Value = start;
         command.Parameters.Add("pEndDate", OracleDbType.Date).Value = endExclusive;
-        var statistics = new List<RemoteAnnotationStatistics>();
+        var statistics = new List<(string Type, RemoteMachineStatistics Machine)>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            statistics.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2)));
-        return statistics.ToArray();
+            statistics.Add((reader.GetString(0), new(reader.GetString(3), reader.GetInt32(1), reader.GetInt32(2))));
+        return statistics.GroupBy(row => row.Type, row => row.Machine)
+            .Select(group => new RemoteAnnotationStatistics(group.Key, group.Sum(m => m.Annotated), group.Sum(m => m.Unannotated))
+            {
+                Machines = group.ToArray()
+            }).ToArray();
     }
 
     public async Task<RemoteBatchKey[]> ListAnnotatedBatchesAsync(string equipmentNo, DateTime start, DateTime end, CancellationToken ct)

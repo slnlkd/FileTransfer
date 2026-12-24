@@ -46,8 +46,40 @@ internal static class RemoteTreeHelper
             ToolTip = entry.Name
         };
         Grid.SetColumn(text, 1);
-        grid.Children.Add(text);
+        if (!filesRoot && entry.IsDirectory && entry.Name.StartsWith("A6", StringComparison.OrdinalIgnoreCase))
+        {
+            var label = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
+            var dot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 7, Height = 7, Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+            };
+            DockPanel.SetDock(dot, Dock.Right);
+            label.Children.Add(dot);
+            grid.Tag = dot;
+            label.Children.Add(text);
+            Grid.SetColumn(label, 1);
+            grid.Children.Add(label);
+        }
+        else grid.Children.Add(text);
         return grid;
+    }
+
+    public static void UpdateMachineStatus(TreeViewItem node, NgProgressViewModel model)
+    {
+        if (node.Header is Grid { Tag: System.Windows.Shapes.Ellipse dot } && node.Tag is RemoteEntry entry)
+        {
+            bool? done = model.MachineCompleted(entry.Name);
+            dot.Visibility = done.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            if (done is bool complete)
+            {
+                dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, complete ? "SuccessBrush" : "AnnotationActionBrush");
+                string status = complete ? "无待标注批次" : "还有未标注批次";
+                dot.ToolTip = $"{model.StatisticsLabel} · {status}";
+                System.Windows.Automation.AutomationProperties.SetName(dot, status);
+            }
+        }
+        foreach (var child in node.Items.OfType<TreeViewItem>()) UpdateMachineStatus(child, model);
     }
 
     public static void SetChildren(TreeViewItem node, IEnumerable<RemoteEntry> children, Func<RemoteEntry, TreeViewItem> makeNode)

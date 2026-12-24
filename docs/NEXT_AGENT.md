@@ -1,10 +1,12 @@
 # 当前交接
 
-更新于 2026-12-22。先读 [协作约定](../AGENTS.md) 和 [路线图](REFACTORING_ROADMAP.md)，再核对 Git 状态。长期规则、阶段进度和测量数据分别维护，后续直接更新这几份记录。
+更新于 2026-12-24。先读 [协作约定](../AGENTS.md) 和 [路线图](REFACTORING_ROADMAP.md)，再核对 Git 状态。长期规则、阶段进度和测量数据分别维护，后续直接更新这几份记录。
 
 ## 当前工作 · 客户端 2.4.0 与经典版 2.3.0 回退
 
 [复核清单与测试证据](superpowers/plans/2026-12-16-files-ui.md#f4-review) · [视觉规范](manuals/files-ui/README.md)
+
+「开始标注」首次查询为全部机台着色，有待办显示橙点，零待办含零批次显示绿点。NgProgressViewModel 优先使用统计响应的 Machines。旧服务端只有机型汇总且存在待办时，RemoteFileClient.GetPendingMachinesAsync 使用 NG 导出查询和标注报表按机台、日期、完整批次关联。两次范围请求，无需点击其他机台，不下载图片。查询失败不误标绿色。Release 零警告零错误，237 项冒烟、完整 WPF 和 ng-preview 专项通过。实图见 artifacts/machine-dots-9fe404c0/ng-matrix.png。未部署或实测现场 Oracle，需核对旧版大范围查询耗时。
 
 快速访问已支持折叠。共享目录标题固定，子目录独立滚动。发布更新与版本下载移入设置，仍按发布配置和新版本可用性分别显示。服务器标签保留 Files 反向圆角，补齐焦点、关闭热区和地址勾选同步。连接结果回到所属标签，侧栏集中业务入口，标签显示 IPv4 尾号，地址栏从共享根目录开始。缩略图排队取得槽位后再次检查取消。F5 已实现，F6 已完成本机检查。
 

@@ -25,6 +25,36 @@ public sealed class NgProgressViewModel : IDisposable
     public RemoteAnnotationStatistics[] Statistics { get; private set; } = [];
     public string StatisticsLabel { get; private set; } = "";
     public string StatisticsStatus { get; private set; } = "";
+    private readonly Dictionary<string, bool> machines = new(StringComparer.OrdinalIgnoreCase);
+    internal event Action? MachineStatusChanged;
+    private string? CurrentMachine => Path?.Split('/').LastOrDefault(part => part.StartsWith("A6", StringComparison.OrdinalIgnoreCase));
+    private bool allPendingKnown;
+    public bool? MachineCompleted(string name) => machines.TryGetValue(name, out bool done) ? done : allPendingKnown ? true : null;
+
+    private static bool HasPendingDetails(RemoteAnnotationStatistics[] rows) =>
+        rows.All(row => row.Unannotated == (row.Machines?.Sum(machine => machine.Unannotated) ?? 0));
+
+    private void UpdateMachines(bool statisticsAvailable = false, string[]? pendingMachines = null)
+    {
+        machines.Clear();
+        allPendingKnown = pendingMachines is not null || (statisticsAvailable && HasPendingDetails(Statistics));
+        if (pendingMachines is not null)
+        {
+            foreach (string machine in pendingMachines) machines[machine] = false;
+        }
+        else
+        {
+            foreach (var row in Statistics.SelectMany(type => type.Machines ?? []))
+            {
+                string name = row.EquipmentNo.Trim();
+                machines[name] = row.Unannotated == 0 && MachineCompleted(name) != false;
+            }
+        }
+        if (!allPendingKnown && CurrentMachine is { } current && HasResult)
+            machines.TryAdd(current, Pending == 0);
+        MachineStatusChanged?.Invoke();
+    }
+
     public int Total => Days.Sum(day => day.Batches.Length);
     public int Annotated => Days.Sum(day => day.Batches.Count(batch => batch.Annotated));
     public int Pending => Total - Annotated;
@@ -53,6 +83,7 @@ public sealed class NgProgressViewModel : IDisposable
         foreach (var row in Rows) expanded[row.Date] = row.IsExpanded;
         HasResult = false; Days = []; Rows.Clear(); Message = message;
         Statistics = []; StatisticsLabel = ""; StatisticsStatus = "";
+        UpdateMachines();
     }
     public void SetFilter(NgProgressFilter value)
     {
@@ -71,6 +102,12 @@ public sealed class NgProgressViewModel : IDisposable
             var batches = (RemoteNgBatch[])day.Batches.Clone();
             batches[index] = batches[index] with { Annotated = annotated };
             Days[dayIndex] = day with { Batches = batches };
+            // 先按本机台批次更新，随后由后台统计核对。
+            if (CurrentMachine is { } name)
+            {
+                machines[name] = Pending == 0;
+                MachineStatusChanged?.Invoke();
+            }
             Render();
             return;
         }
@@ -128,7 +165,8 @@ public sealed class NgProgressViewModel : IDisposable
     public async Task<bool> QueryAsync(string startText, string endText,
         Func<string, DateTime, DateTime, CancellationToken, Task<RemoteNgDay[]>> query,
         CancellationToken ct = default, Func<bool>? isCurrent = null, bool preserveResultOnFailure = false,
-        Func<DateTime, DateTime, CancellationToken, Task<RemoteAnnotationStatistics[]>>? statisticsQuery = null)
+        Func<DateTime, DateTime, CancellationToken, Task<RemoteAnnotationStatistics[]>>? statisticsQuery = null,
+        Func<DateTime, DateTime, CancellationToken, Task<string[]>>? pendingMachineQuery = null)
     {
         if (Path is not { } path) return false;
         if (!TryDate(startText, out var start) || !TryDate(endText, out var end)
@@ -140,6 +178,13 @@ public sealed class NgProgressViewModel : IDisposable
         active?.Cancel();
         var cancel = active = CancellationTokenSource.CreateLinkedTokenSource(ct);
         int requested = ++version;
+        string range = $"{start:yyyy-MM-dd} 至 {end:yyyy-MM-dd}";
+        if ((allPendingKnown || machines.Count > 0) && StatisticsLabel != range)
+        {
+            allPendingKnown = false;
+            machines.Clear();
+            MachineStatusChanged?.Invoke();
+        }
         bool Current() => requested == version && Path == path && (isCurrent?.Invoke() ?? true);
         try
         {
@@ -150,9 +195,28 @@ public sealed class NgProgressViewModel : IDisposable
             ct.ThrowIfCancellationRequested();
             if (!Current() || cancel.IsCancellationRequested) return false;
             var statistics = await statisticsTask;
-            Statistics = statistics.Rows; StatisticsStatus = statistics.Status;
-            StatisticsLabel = $"{start:yyyy-MM-dd} 至 {end:yyyy-MM-dd}";
+            string[]? pendingMachines = null;
+            string status = statistics.Status;
+            if (statistics.Available && !HasPendingDetails(statistics.Rows))
+            {
+                if (pendingMachineQuery is null)
+                    status = "服务端未返回完整的机台明细，请更新服务端以查看所有机台状态。";
+                else
+                {
+                    try { pendingMachines = await pendingMachineQuery(start, end, cancel.Token); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Log.Warning(ex, "读取机台待标注批次失败");
+                        status = "机台状态查询失败，请刷新重试。";
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
+                if (!Current() || cancel.IsCancellationRequested) return false;
+            }
+            Statistics = statistics.Rows; StatisticsStatus = status;
+            StatisticsLabel = range;
             Days = result; HasResult = true; Render();
+            UpdateMachines(statistics.Available, pendingMachines);
             return true;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && cancel.IsCancellationRequested) { return false; }
@@ -173,15 +237,15 @@ public sealed class NgProgressViewModel : IDisposable
         }
     }
 
-    private static async Task<(RemoteAnnotationStatistics[] Rows, string Status)> ReadStatisticsAsync(
+    private static async Task<(RemoteAnnotationStatistics[] Rows, string Status, bool Available)> ReadStatisticsAsync(
         DateTime start, DateTime end,
         Func<DateTime, DateTime, CancellationToken, Task<RemoteAnnotationStatistics[]>>? query, CancellationToken ct)
     {
-        if (query is null) return ([], "");
+        if (query is null) return ([], "", false);
         try
         {
             var rows = await query(start, end, ct);
-            return (rows, rows.Length == 0 ? "所选日期暂无 NG 统计" : "");
+            return (rows, rows.Length == 0 ? "所选日期暂无 NG 统计" : "", true);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -190,7 +254,7 @@ public sealed class NgProgressViewModel : IDisposable
             string status = ex is System.IO.IOException && ex.Message is
                 "请更新服务端以查看 NG 统计。" or "当前服务端未配置 Oracle NG 统计。"
                 ? ex.Message : "统计加载失败，查询可重试";
-            return ([], status);
+            return ([], status, false);
         }
     }
 

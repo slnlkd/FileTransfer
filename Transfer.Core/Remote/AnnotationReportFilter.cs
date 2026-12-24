@@ -40,6 +40,11 @@ internal static class AnnotationStatistics
             async (offset, token) => rows[offset] = await read(start.AddDays(offset), token).ConfigureAwait(false)).ConfigureAwait(false);
         return rows.SelectMany(day => day).GroupBy(row => row.EquipmentType, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(group => new RemoteAnnotationStatistics(group.Key, group.Sum(row => row.Annotated), group.Sum(row => row.Unannotated))).ToArray();
+            .Select(group => new RemoteAnnotationStatistics(group.Key, group.Sum(row => row.Annotated), group.Sum(row => row.Unannotated))
+            {
+                Machines = group.Any(row => row.Machines is null) ? null : group.SelectMany(row => row.Machines!)
+                    .GroupBy(m => m.EquipmentNo, StringComparer.OrdinalIgnoreCase)
+                    .Select(m => new RemoteMachineStatistics(m.Key, m.Sum(x => x.Annotated), m.Sum(x => x.Unannotated))).ToArray()
+            }).ToArray();
     }
 }

@@ -98,7 +98,8 @@ internal static class NgPreviewChecks
             int count = batch.Date != date ? 1 : batch.Batch switch { "182_3" => 18, "181_1" => 3, _ => 0 };
             for (int i = 0; i < count; i++) File.WriteAllBytes(Path.Combine(dir.FullName, $"NG_{i+1:000}.png"), Sample(i));
         }
-        Directory.CreateDirectory(Path.Combine(root, "A602"));
+        foreach (string name in new[] { "A602", "A603", "A604" })
+            Directory.CreateDirectory(Path.Combine(root, name));
         var repository = new JsonAnnotationRepository(Path.Combine(temp, "ng-preview.json"));
         async Task AnnotateAsync(DateTime day, string batch, string image, string category, string note)
         {
@@ -109,17 +110,39 @@ internal static class NgPreviewChecks
         }
         await AnnotateAsync(date, "182_3", "NG_003.png", "外观异常", "表面有轻微划伤，建议人工复检");
         await AnnotateAsync(date.AddDays(-1), "182_3", "NG_001.png", "异物", "边缘附着异物，需人工复检");
-        int queries = 0;
+        await repository.SaveAsync(new RemoteAnnotation($"A602/{date:yyyyMMdd}/182_3", "A602", "616", date,
+            "182_3", "外观异常", "方案", "", "tester", DateTime.UtcNow, "NG_003.png"));
+        int queries = 0, exportQueries = 0, reportQueries = 0;
+        bool legacy = true;
+        async IAsyncEnumerable<NgImageExportRow> ReadBatches(NgImageExportFilter filter,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            Interlocked.Increment(ref exportQueries);
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            if (filter.StartDate > date || filter.EndDate < date) throw new Exception("机台状态日期范围错误");
+            yield return new(date, "616", "A601", "181_3", "", "");
+            yield return new(date, "616", "A601", "182_3", "", "");
+            yield return new(date, "616", "A602", "182_3", "", "");
+            yield return new(date, "616", "A603", "182_3", "", "");
+        }
         var withStatistics = new RemoteWindowChecks.GatedAnnotationRepository(repository)
         {
-            Statistics = day => day == date
-                ? [new("616", 158, 4), new("9100", 518, 25), new("AR3000", 118, 132), new("AR7000", 56, 0)]
+            BeforeReportAsync = _ => { Interlocked.Increment(ref reportQueries); return Task.CompletedTask; },
+            Statistics = day => legacy ? (day == date ? [new("616", 2, 2)] : []) : day == date
+                ? [
+                    new("616", 158, 4) { Machines = [new("A601", 150, 3), new("A602", 8, 0), new("A603", 0, 1)] },
+                    new("9100", 518, 25) { Machines = [new("A605", 518, 25)] },
+                    new("AR3000", 118, 132) { Machines = [new("A606", 118, 132)] },
+                    new("AR7000", 56, 0) { Machines = [new("A607", 56, 0)] }
+                ]
                 : []
         };
         withStatistics.Release.TrySetResult();
         await using var service = new RemoteFileService(root, withStatistics)
         {
             ListFilter = (_, _, entries) => Task.FromResult(new RemoteFilterResult(entries)),
+            NgImageExportQuery = ReadBatches,
             NgBatchQuery = (_, _, _, _) => { Interlocked.Increment(ref queries); return Task.FromResult(batches); }
         };
         service.Start(0);
@@ -170,21 +193,42 @@ internal static class NgPreviewChecks
             for (int i = 0; i < 300 && ((DataGrid)browser.FindName("FileGrid")).Items.Count == 0; i++) await Task.Delay(20);
             view = browser.Overview;
             var files = (DataGrid)browser.FindName("FileGrid");
-            await Wait(() => files.Items.Count == 2 && browser.IsEnabled, "连接测试端");
+            await Wait(() => files.Items.Count == 4 && browser.IsEnabled, "连接测试端");
             var ng = (Button)browser.FindName("NgShortcut");
             var browse = (Button)browser.FindName("BrowseShortcut");
             if (Visuals<CheckBox>(browser).Any(check => check.Content as string == "只看NG"))
                 throw new Exception("文件浏览不应再显示只看NG");
             Click(ng);
             await Wait(() => !browser.IsBusy && view.IsVisible && view.Model.Path == "A601", "开始标注自动进入首个机台");
-            if (queries != 1) throw new Exception("开始标注应只查询一次");
+            // 首次打开立即检查，未选中的机台也必须有状态，且不逐台读取批次。
+            window.UpdateLayout();
+            var tree = (TreeView)browser.FindName("FolderTree");
+            void CheckMachineDots()
+            {
+                foreach (string name in new[] { "A601", "A602", "A603", "A604" })
+                {
+                    var machine = Visuals<TreeViewItem>(tree).First(item => item.Tag is RemoteEntry entry && entry.Name == name);
+                    var dot = Visuals<System.Windows.Shapes.Ellipse>((FrameworkElement)machine.Header).Single();
+                    // A604 在所选日期没有 NG 批次，同样没有待办。
+                    string brush = name is "A602" or "A604" ? "SuccessBrush" : "AnnotationActionBrush";
+                    if (!dot.IsVisible || dot.Fill != browser.FindResource(brush))
+                        throw new Exception($"首次进入时机台 {name} 的标注状态错误");
+                }
+            }
+            CheckMachineDots();
+            if (queries != 1 || exportQueries != 1 || reportQueries != 1)
+                throw new Exception("旧版机型统计应通过两次范围查询补齐全部机台，不逐台读取");
+            legacy = false;
             Click(browse);
             await Wait(() => !browser.IsBusy && !view.IsVisible, "返回文件浏览");
             Click((Button)browser.FindName("UpButton"));
-            await Wait(() => !browser.IsBusy && files.Items.Count == 2 && files.Items.OfType<RemoteEntry>().Any(item => item.Name == "A601"), "返回共享目录");
+            await Wait(() => !browser.IsBusy && files.Items.Count == 4 && files.Items.OfType<RemoteEntry>().Any(item => item.Name == "A601"), "返回共享目录");
             queries = 0;
             Click(ng);
             await Wait(() => !browser.IsBusy && view.IsVisible && view.Model.Rows.Count == 2, "侧栏进入 NG 总览");
+            window.UpdateLayout();
+            CheckMachineDots();
+            if (exportQueries != 1 || reportQueries != 1) throw new Exception("新版机台统计不应重复查询报表");
             if (view.Model.Path != "A601" || !Selector.GetIsSelected(ng) || Selector.GetIsSelected(browse) ||
                 ng.Tag as string != "开始标注" || browser.PageTitle != "开始标注")
                 throw new Exception("开始标注入口与页面不同步");

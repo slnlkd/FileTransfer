@@ -95,17 +95,17 @@ internal static class OracleAnnotationSql
             JOIN "RCMDB"."RpaEquipmentTypes" t ON t."Id" = i."EquipmentTypeId"
             GROUP BY i."EquipmentNo"
         ), classified AS (
-            SELECT UPPER(COALESCE(TO_NCHAR(e.equipment_type), TO_NCHAR(m.equipment_type), N'未知机型')) AS equipment_type,
+            SELECT n.equipment, UPPER(COALESCE(TO_NCHAR(e.equipment_type), TO_NCHAR(m.equipment_type), N'未知机型')) AS equipment_type,
                    CASE WHEN m.batch IS NULL THEN 0 ELSE 1 END AS is_marked
             FROM ng_batches n
             LEFT JOIN marked m ON m.equipment = n.equipment AND m.batch_day = n.batch_day AND m.batch = n.batch
             LEFT JOIN equipment_types e ON e.equipment = n.equipment
         ), normalized AS (
-            SELECT CASE WHEN equipment_type = N'DS616' THEN N'616' ELSE equipment_type END AS equipment_type, is_marked
+            SELECT CASE WHEN equipment_type = N'DS616' THEN N'616' ELSE equipment_type END AS equipment_type, equipment, is_marked
             FROM classified
         )
-        SELECT equipment_type, SUM(is_marked), COUNT(*) - SUM(is_marked)
-        FROM normalized GROUP BY equipment_type ORDER BY equipment_type
+        SELECT equipment_type, SUM(is_marked), COUNT(*) - SUM(is_marked), equipment
+        FROM normalized GROUP BY equipment_type, equipment ORDER BY equipment_type, equipment
         """;
 
     public static string SelectAnnotatedBatches(string table) => "SELECT DISTINCT TRUNC(\"AUTOLINE_DATE\"), \"JOB_BATCH_NUMBER\" FROM " + table +
